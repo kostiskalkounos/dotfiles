@@ -1,15 +1,44 @@
-theme = dark:Catppuccin Macchiato,light:Catppuccin Latte
 font-size = 14
+font-family = "JetBrains Mono"
+adjust-cell-height = 25%
+adjust-strikethrough-position = 35%
+adjust-underline-position = 15%
+
+theme = light:Catppuccin Latte,dark:Catppuccin Macchiato
+
+window-width = 160
+window-height = 37
+window-save-state = never
+window-padding-x = 4
+window-padding-y = 1
+macos-titlebar-style = transparent
+macos-option-as-alt = true
+quit-after-last-window-closed = false
 
 adjust-cursor-thickness = 150%
 cursor-style = bar
 cursor-style-blink = false
-
-macos-option-as-alt = true
-macos-titlebar-style = tabs
+copy-on-select = clipboard
 mouse-hide-while-typing = true
+
+command = /opt/homebrew/bin/zsh --login --interactive
 shell-integration-features = no-cursor
+scrollback-limit-lines = 100000
+
+keybind = super+enter=new_split:right
+keybind = super+ctrl+enter=new_split:down
+keybind = super+h=goto_split:left
+keybind = super+j=goto_split:down
+keybind = super+k=goto_split:up
+keybind = super+l=goto_split:right
+keybind = super+z=toggle_split_zoom
+keybind = super+x=toggle_split_zoom
+keybind = super+semicolon=equalize_splits
+keybind = super+i=resize_split:up,10
+keybind = super+u=resize_split:down,10
+keybind = super+y=resize_split:left,10
+keybind = super+o=resize_split:right,10
 
 keybind = alt+backspace=text:\x17
-keybind = cmd+backspace=text:\x15
+keybind = super+backspace=text:\x15
 keybind = ctrl+backspace=text:\x17
