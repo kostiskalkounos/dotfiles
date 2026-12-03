@@ -1,280 +1,230 @@
-#!/usr/bin/env -S zsh -f
+#!/bin/zsh -f
 
 set -euo pipefail
-setopt nullglob extendedglob bareglobqual globdots
+setopt extendedglob
 zmodload -F zsh/files b:rm b:mkdir
-
-export KITTY_BIN="/Applications/kitty.app/Contents/MacOS/kitten"
-export SESSION_DIR="$HOME/.cache/kitty"
-
-typeset -a -g REPLY_LINES=()
-typeset -g FZF_RC=""
-typeset -g FZF_SELECTED=""
-typeset -g REPLY=""
-typeset -g REPLY_ACTIVE_SESSIONS_DATA=""
-typeset -g REPLY_CURRENT=""
-typeset -g REPLY_CUR_SESS=""
-typeset -g REPLY_DISP=""
-typeset -g REPLY_PREV_SESS=""
-typeset -gi COLUMN_WIDTH_FLOOR=30
-typeset -gi REPLY_HEADER_LINES=0
+zmodload zsh/net/socket zsh/system
+zmodload -F zsh/datetime p:EPOCHSECONDS
 
 typeset -U path
 path=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin /usr/sbin /sbin "${path[@]}")
 
-typeset -g launch_window_id="${KITTY_WINDOW_ID:-}"
-typeset -gr tab=$'\t'
+typeset -gr SESSION_BASE="$HOME/.cache/kitty/sessions"
+typeset -gr SESSION_DIR="${SESSION_BASE}/${KITTY_PID:-0}"
+typeset -gr SESSION_EXT="kitty-session"
+typeset -gr LAUNCH_WINDOW_ID="${KITTY_WINDOW_ID:-0}"
+typeset -gr SOCKET_PREFIX="${${${KITTY_LISTEN_ON:-}#unix:}%-<->}"
+typeset -gr TAB=$'\t'
+typeset -gr ST=$'\e\x5c'
+typeset -gri COLUMN_WIDTH_FLOOR=30
 
-sanitize() {
-  local s="${${1:-}//[^A-Za-z0-9._-]/_}"
-  local pattern="_##"
-  REPLY="${s//$~pattern/_}"
+typeset -g REPLY=""
+typeset -ga RELOAD_ARGS=()
+typeset -g ERR=""
+typeset -gi PICKER_HEADER=0
+
+kitty_rc() {
+  local cmd="$1" payload="$2"
+  local sock="${KITTY_LISTEN_ON:-}"
+  if [[ "${sock}" != unix:* ]]; then
+    ERR="KITTY_LISTEN_ON is '${sock}', expected a unix: socket (run from inside kitty)"
+    return 1
+  fi
+  if ! zsocket "${sock#unix:}" 2>/dev/null; then
+    ERR="cannot connect to ${sock#unix:}"
+    return 1
+  fi
+  local -i fd=$REPLY
+  local buf="" chunk=""
+  if ! print -rn -u $fd -- $'\eP@kitty-cmd'"{\"cmd\":\"${cmd}\",\"version\":[0,14,2],\"payload\":${payload}}${ST}" 2>/dev/null; then
+    exec {fd}>&-
+    ERR="${cmd}: write to socket failed"
+    return 1
+  fi
+  while sysread -s 65536 -t 5 -i $fd chunk 2>/dev/null; do
+    buf+="${chunk}"
+    [[ "${buf[-2,-1]}" == "${ST}" ]] && break
+  done
+  exec {fd}>&-
+  if [[ "${buf}" != $'\eP@kitty-cmd'*"${ST}" ]]; then
+    ERR="${cmd}: ${${buf:+malformed reply}:-no reply within 5s}"
+    return 1
+  fi
+  buf="${buf#$'\eP@kitty-cmd'}"
+  REPLY="${buf%"${ST}"}"
+  [[ "${REPLY}" == '{'[[:space:]]#'"ok"'[[:space:]]#':'[[:space:]]#'true'* ]] && return 0
+  if [[ "${REPLY}" == (#b)*'"error"'[[:space:]]#:[[:space:]]#'"'(([^\"\\]|\\?)#)'"'* ]]; then
+    ERR="${cmd}: ${match[1]}"
+  else
+    ERR="${cmd}: ${REPLY[1,200]}"
+  fi
+  return 1
+}
+
+json_str() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\t'/\\t}"
+  s="${s//$'\r'/\\r}"
+  s="${s//[[:cntrl:]]/}"
+  REPLY="\"${s}\""
+}
+
+kitty_action() {
+  json_str "$1"
+  kitty_rc action "{\"action\":${REPLY}}"
+}
+
+typeset -gr JQ_PRELUDE='
+  def nonempty: select(. != null and . != "");
+  def is_shell:
+    ((.cmdline[0] // "") | sub("^-"; "") | sub(".*/"; ""))
+    | test("^(zsh|bash|sh|fish|dash|tcsh|ksh)$");
+  def busy: any(.foreground_processes[]?; is_shell | not);
+  def tab_session: first(.windows[]?.session_name | nonempty) // null;
+  def launch_tab: first(.[].tabs[] | select(any(.windows[]; .id == $w))) // null;
+  def close_and(targets; without; f):
+    ($drop != "" and (any(targets; .id == $w or busy) | not)) as $do_close
+    | "CLOSE:\(if $do_close then 1 else 0 end)",
+      ((if $do_close then without else . end) | f);
+  .data | fromjson |
+'
+
+typeset -gA TAGS=()
+typeset -ga ROWS=()
+
+kitty_ls() {
+  local drop="$1" filter="$2" tag
+  local -a tags=( CLOSE ${=3} )
+  shift 3
+  kitty_rc ls '{}' || return 1
+  local json="${REPLY}"
+  local -a args=(
+    -r --argjson w "${LAUNCH_WINDOW_ID}" --arg drop "${drop}" "$@"
+    "${JQ_PRELUDE}${filter}"
+  )
+  if ! REPLY="$(jq "${args[@]}" 2>&1 <<< "${json}")"; then
+    ERR="${REPLY}"
+    return 1
+  fi
+
+  local -a lines=( ${(f)REPLY} )
+  TAGS=()
+  for tag in "${tags[@]}"; do
+    TAGS[$tag]="${${lines[(r)${tag}:*]:-}#${tag}:}"
+  done
+  local pat="(${(j:|:)tags}):*"
+  ROWS=( ${lines:#$~pat} )
+}
+
+fail() {
+  print -r -- "error: ${ERR}"
+  [[ -t 0 ]] && read -sk1 '?Press any key to close' || true
+  exit 1
+}
+
+fail_list() {
+  print -r -- "error: ${ERR}${TAB}"
+  exit 0
 }
 
 format_display_line() {
-  local name="${1:-}"
-  local path_val="${2:-}"
-  local disp="${(r:COLUMN_WIDTH_FLOOR:)name}"
-  (( ${#name} > COLUMN_WIDTH_FLOOR )) && disp="${name}"
-  REPLY_DISP="${disp}${tab}${path_val}"
+  local name="${1:-}" path_val="${2:-}"
+  REPLY="${(mr:COLUMN_WIDTH_FLOOR:)name}"
+  (( ${(m)#name} > COLUMN_WIDTH_FLOOR )) && REPLY="${name}"
+  REPLY+="${TAB}${path_val}"
 }
 
-parse_fzf_header() {
-  local input_lines="${1:-}"
-  REPLY_HEADER_LINES=0
-  REPLY_CURRENT=""
-  [[ -n "${input_lines}" ]] || return 0
-
-  local first_line="${input_lines%%$'\n'*}"
-  if [[ "${first_line}" == $'\033'* ]]; then
-    REPLY_HEADER_LINES=1
-    REPLY_CURRENT="${first_line##*${tab}}"
-  fi
-}
-
-parse_jq_session_lines() {
-  local jq_input="${1:-}"
-  local -a lines=( ${(f)jq_input} )
-
-  REPLY_CUR_SESS="${${lines[(r)SESSION:*]:-}#SESSION:}"
-  REPLY_PREV_SESS="${${lines[(r)PREV_SESSION:*]:-}#PREV_SESSION:}"
-  local -a active=( ${lines:#(SESSION|PREV_SESSION):*} )
-  if (( ${#active} )); then
-    REPLY_ACTIVE_SESSIONS_DATA="${(F)active}"$'\n'
+join_picker_lines() {
+  local cur="$1" prev="$2"
+  shift 2
+  local -a rows=( "$@" ) out=( ${cur:+"${cur}"} )
+  PICKER_HEADER=${#out}
+  if [[ -n "${prev}" ]]; then
+    local pat="*${TAB}${(b)prev}"
+    out+=( "${(@M)rows:#$~pat}" "${(@)rows:#$~pat}" )
   else
-    REPLY_ACTIVE_SESSIONS_DATA=""
+    out+=( "${rows[@]}" )
   fi
-}
-
-print_fzf_lines() {
-  local cur_line="${1:-}"
-  shift
-  local -a rest_lines=("$@")
-
-  [[ -n "${cur_line}" ]] && print -r -- "${cur_line}"
-  if (( ${#rest_lines} )); then
-    print -l -r -- "${rest_lines[@]}"
-  fi
-  return 0
-}
-
-get_sessions_data() {
-  local json="${1:-}"
-  local launch_win="${2:-0}"
-  if [[ -z "${json}" ]]; then
-    json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-  fi
-  [[ -n "${json}" ]] || return 0
-
-  local sessions_filter='
-    (
-      first(.[]?.tabs[]? | select(any(.windows[]?; .id == $w))) // null
-    ) as $launch_tab
-    | (
-        first($launch_tab.windows[]?.session_name | select(. != null and . != "")) // null
-      ) as $curr_sess
-    | [
-        .[]?.tabs[]?.windows[]?
-        | select(.session_name != null and .session_name != "")
-      ] as $all_sess_wins
-    | (
-        [ $all_sess_wins[] | select(.session_name != $curr_sess) ]
-        | max_by(.last_focused_at)
-        | .session_name // ""
-      ) as $prev_sess
-    | "SESSION:\($curr_sess // "")",
-      "PREV_SESSION:\($prev_sess)",
-      ($all_sess_wins[] | [(.session_name|tostring), (.env.PWD // .cwd // "")] | @tsv)
-  '
-
-  jq -r --argjson w "${launch_win}" "${sessions_filter}" 2>/dev/null <<< "${json}" || true
-}
-
-get_tabs_data() {
-  local json="${1:-}"
-  local launch_win="${2:-0}"
-  local is_all="${3:-0}"
-  if [[ -z "${json}" ]]; then
-    json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-  fi
-  [[ -z "${json}" ]] && return 0
-
-  jq -r --argjson w "${launch_win}" --arg all "${is_all}" '
-    [ .[]?.tabs[]? ] as $all_tabs
-    | (
-      [ $all_tabs[] | select(.is_active != true) ]
-      | max_by([.windows[]?.last_focused_at] | max)
-      | .id // "" | tostring
-    ) as $prev_tab_id
-    | (
-        first($all_tabs[] | select(any(.windows[]?; .id == $w))) // null
-      ) as $launch_tab
-    | (
-        first($launch_tab.windows[]?.session_name | select(. != null and . != "")) // null
-      ) as $sess
-    | "PREV_TAB_ID:\($prev_tab_id)", (
-        $all_tabs[]
-        | (
-            first(.windows[]?.session_name | select(. != null and . != "")) // null
-          ) as $tabsess
-        | select( ($all == "1") or ($sess == null) or ($tabsess == $sess) )
-        | (any(.windows[]?; .id == $w)) as $cur
-        | [ .windows[] | select(($w == 0) or (.id != $w)) ] as $wins
-        | (first($wins[] | select(.is_active == true)) // $wins[0] // .windows[0]) as $aw
-        | ($aw.foreground_processes[0]?.cwd // $aw.foreground_processes[0]?.env.PWD // $aw.env.PWD // $aw.cwd // "") as $aw_cwd
-        | (
-            ($aw.foreground_processes // [])
-            | any(
-                ((.cmdline[0] // "") | sub("^-"; "") | sub(".*/"; "")) as $c
-                | ($c | test("^(zsh|bash|sh|fish|dash|tcsh|ksh)$") | not)
-              )
-          ) as $is_active
-        | [ (.id|tostring),
-            (if $cur then "1" else "0" end),
-            (
-              if $is_active then
-                (($aw.title // .title) | rtrimstr(" ") | rtrimstr(if ($tabsess // "") != "" then "(" + $tabsess + ")" else "" end) | rtrimstr(" "))
-              else
-                ($aw.session_name | select(. != null and . != ""))
-                // ($aw_cwd | split("/") | last | select(. != ""))
-                // "/"
-              end
-            ),
-            ($aw.foreground_processes[0]?.cwd // ""),
-            ($aw.env.PWD // $aw.cwd // "")
-          ]
-        | @tsv
-      )
-  ' <<< "${json}" || true
-}
-
-reorder_lines_with_previous() {
-  local target_val="${1:-}"
-  shift
-  local -a input_lines=("$@")
-
-  REPLY_LINES=("${input_lines[@]}")
-  [[ -z "${target_val}" ]] && return 0
-
-  local pattern="*${tab}${(b)target_val}"
-  local -a matched_lines=( ${(M)input_lines[@]:#$~pattern} )
-  local prev_line="${matched_lines[1]:-}"
-
-  if [[ -n "${prev_line}" ]]; then
-    local -a final_lines=("${input_lines[@]:#$~pattern}")
-    REPLY_LINES=( "${prev_line}" "${final_lines[@]}" )
-  fi
+  REPLY="${(F)out}"
 }
 
 run_kitty_fzf() {
-  local input_lines="$1"
-  local prompt_text="$2"
-  local bind_action="${3:-}"
-  shift $(( $# < 3 ? $# : 3 ))
-
-  parse_fzf_header "${input_lines}"
-
-  local -a fzf_args=(
+  local lines="$1" prompt="$2" close_key="$3"
+  shift 3
+  local -a args=(
     --ansi
-    --header-lines="${REPLY_HEADER_LINES}"
-    -d "${tab}"
+    --header-lines=${PICKER_HEADER}
+    -d "${TAB}"
     --with-nth=1..-2
-    --prompt="${prompt_text}"
+    --accept-nth=-1
+    --prompt="${prompt}"
     --no-multi
   )
-
-  [[ -n "${bind_action}" ]] && fzf_args+=( --bind="${bind_action}" )
-
-  fzf_args+=( "$@" )
-
-  set +e
-  FZF_SELECTED="$(fzf "${fzf_args[@]}" <<< "${input_lines}")"
-  FZF_RC=$?
-  set -e
-}
-
-run_kitty_fzf_with_close() {
-  local script_path="$1"
-  local lines="$2"
-  local prompt_label="$3"
-  local close_key="${4:-ctrl-x}"
-  shift $(( $# < 4 ? $# : 4 ))
-
-  parse_fzf_header "${lines}"
-
-  local reload_cmd="${(qq)script_path} --close-and-list {-1} ${(qq)REPLY_CURRENT}"
-  local bind_cmd="${close_key}:reload(${reload_cmd})"
-
-  run_kitty_fzf "${lines}" "${prompt_label}" "${bind_cmd}" "$@"
-}
-
-trigger_cleanup() {
-  local json_data="${1:-}"
-  [[ -n "${json_data}" ]] || return 0
-  "${${(%):-%x}:a:h}/cleanup" >/dev/null 2>&1 <<< "${json_data}" &!
-}
-
-has_active_processes() {
-  local type="${1:-}"
-  local target="${2:-}"
-  local json="${3:-}"
-  [[ -n "${type}" && -n "${target}" && -n "${json}" ]] || return 1
-
-  local tab_filter='
-    any(
-      .[]?.tabs[]? | select((.id|tostring) == $target).windows[]?.foreground_processes[]?;
-      ((.cmdline[0] // "") | sub("^-"; "") | sub(".*/"; "")) as $c
-      | ($c | test("^(zsh|bash|sh|fish|dash|tcsh|ksh)$"))
-      | not
-    )
-  '
-
-  local session_filter='
-    any(
-      .[]?.tabs[]?.windows[]? | select(.session_name == $target).foreground_processes[]?;
-      ((.cmdline[0] // "") | sub("^-"; "") | sub(".*/"; "")) as $c
-      | ($c | test("^(zsh|bash|sh|fish|dash|tcsh|ksh)$"))
-      | not
-    )
-  '
-
-  if [[ "${type}" == "tab" ]]; then
-    jq --arg target "${target}" -e "${tab_filter}" <<< "${json}" >/dev/null 2>&1
-  else
-    jq --arg target "${target}" -e "${session_filter}" <<< "${json}" >/dev/null 2>&1
+  if [[ -n "${close_key}" ]]; then
+    args+=( --with-shell='/bin/zsh -fc' --bind="${close_key}:reload(${(qq)${ZSH_ARGZERO:a}} ${(j: :)${(@qq)RELOAD_ARGS}} --close-and-list {-1})" )
   fi
+
+  if [[ -n "${lines}" ]]; then
+    REPLY="$(fzf "${args[@]}" "$@" <<< "${lines}")" || return 1
+  else
+    REPLY="$(fzf "${args[@]}" "$@" < /dev/null)" || return 1
+  fi
+  [[ -n "${REPLY}" ]]
 }
 
-if [[ -n "${FZF_DEFAULT_OPTS:-}" && -n "${ACTIVE_COLOR:-}" && -n "${RESET_COLOR:-}" ]]; then
-  return 0
-fi
+close_and_list() {
+  local load="$1" close="$2" build="$3" drop="${4:-}"
 
-typeset -g fzf_theme="dark"
+  "${load}" "${drop}" || fail_list
+
+  if [[ "${TAGS[CLOSE]}" == "1" ]]; then
+    "${close}" "${drop}" || fail_list
+    cleanup_stale_at_exit "${SESSIONS[@]}"
+  fi
+
+  "${build}"
+  [[ -n "${REPLY}" ]] && print -r -- "${REPLY}"
+  exit 0
+}
+
+cleanup_stale_at_exit() {
+  typeset -gA LIVE_SESSIONS=()
+  typeset -gi SNAPSHOT_AT=$EPOCHSECONDS
+  local name
+  for name in "$@"; do
+    [[ -n "${name}" ]] && LIVE_SESSIONS[$name]=1
+  done
+  zshexit() {
+    local -a doomed=()
+    local f
+    if [[ "${SOCKET_PREFIX}" == /* ]]; then
+      for f in "${SOCKET_PREFIX}"-<->(=N); do
+        kill -0 "${f##*-}" 2>/dev/null || doomed+=("${f}")
+      done
+    fi
+    for f in "${SESSION_BASE}"/<->(/N); do
+      kill -0 "${f:t}" 2>/dev/null || doomed+=("${f}")
+    done
+    local -i age=$(( EPOCHSECONDS - SNAPSHOT_AT + 2 ))
+    for f in "${SESSION_DIR}"/*.${SESSION_EXT}(.DNms+${age}); do
+      (( ${+LIVE_SESSIONS[${f:t:r}]} )) || doomed+=("${f}")
+    done
+    (( ${#doomed} == 0 )) || rm -rf -- "${doomed[@]}" 2>/dev/null || true
+  }
+}
+
+[[ -n "${_KITTY_PICKER:-}" ]] && return 0
+export _KITTY_PICKER=1
+
+typeset fzf_theme="dark"
 if [[ -r "$HOME/.cache/zsh/theme" ]]; then
   fzf_theme="${$(< "$HOME/.cache/zsh/theme")//[[:space:]]}"
 fi
 
-typeset -g FZF_COMMON_OPTS='--cycle --layout=reverse --border=rounded --margin=20%,20% --padding=0,1'
+typeset FZF_COMMON_OPTS='--cycle --layout=reverse --border=rounded --margin=20%,20% --padding=0,1'
 FZF_COMMON_OPTS+=' --bind=alt-k:up,alt-j:down,alt-p:up,alt-n:down --info=hidden'
 FZF_COMMON_OPTS+=' --color=fg:-1,bg:-1,hl:magenta,hl+:blue,info:blue,prompt:blue'
 FZF_COMMON_OPTS+=',pointer:magenta,marker:blue,spinner:blue,border:blue,label:blue'

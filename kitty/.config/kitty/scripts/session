@@ -1,261 +1,170 @@
-#!/usr/bin/env -S zsh -f
+#!/bin/zsh -f
 
 source "${0:a:h}/common"
 
+typeset -a SESSIONS=()
+typeset -A SESSION_ROOT=()
+typeset CUR_SESS="" PREV_SESS=""
+
+sanitize() {
+  local s="${${1:-}//[^A-Za-z0-9._-]/_}"
+  s="${s##.##}"
+  REPLY="${s//_##/_}"
+}
+
+session_file_for() {
+  REPLY="${SESSION_DIR}/${1}.${SESSION_EXT}"
+}
+
+read_session_root() {
+  session_file_for "$1"
+  local f="${REPLY}"
+  REPLY=""
+  [[ -r "${f}" ]] || return 1
+  local line="${${(f)"$(< "${f}")"}[(r)cd *]:-}"
+  [[ -n "${line}" ]] || return 1
+  REPLY="${${line#cd }//\$\$/\$}"
+  [[ "${REPLY}" == ?*/ ]] && REPLY="${REPLY%/}"
+  return 0
+}
+
+typeset -r SESSIONS_FILTER='
+  close_and(
+    .[].tabs[].windows[] | select(.session_name == $drop);
+    map(.tabs |= map(.windows |= map(select(.session_name != $drop))));
+
+    (launch_tab | tab_session) as $curr_sess
+    | [ .[].tabs[].windows[] | select(.session_name | nonempty) ] as $all_sess_wins
+    | (
+        [ $all_sess_wins[] | select(.session_name != $curr_sess) ]
+        | max_by(.last_focused_at)
+        | .session_name // ""
+      ) as $prev_sess
+    | "SESSION:\($curr_sess // "")",
+      "PREV_SESSION:\($prev_sess)",
+      (
+        $all_sess_wins
+        | group_by(.session_name) | .[]
+        | min_by(.id)
+        | [.session_name, (.env.PWD // .cwd // "")]
+        | @tsv
+      )
+  )
+'
+
+load_sessions() {
+  kitty_ls "${1:-}" "${SESSIONS_FILTER}" "SESSION PREV_SESSION" || return 1
+  CUR_SESS="${TAGS[SESSION]}"
+  PREV_SESS="${TAGS[PREV_SESSION]}"
+
+  local line name root
+  for line in "${ROWS[@]}"; do
+    name="${line%%${TAB}*}"
+    root="${(g::)${line#*${TAB}}}"
+    read_session_root "${name}" && root="${REPLY}"
+    SESSIONS+=("${name}")
+    SESSION_ROOT[$name]="${root}"
+  done
+}
+
 build_active_lines() {
-  local cur="${1:-}"
-  local active_sess="${2:-}"
-  local prev_sess="${3:-}"
-
-  [[ -n "${active_sess}" ]] || return 0
-
-  local -A visited
-  local -a lines=()
-  local cur_line="" line sname pwd_dir disp sname_part
-  local -a parts=()
-  for line in "${(f)active_sess}"; do
-    parts=( "${(@ps:$tab:)line}" )
-    sname="${parts[1]:-}"
-    pwd_dir="${parts[2]:-}"
-    [[ -z "$sname" ]] && continue
-    [[ -n "${visited[$sname]:-}" ]] && continue
-    visited[$sname]=1
-
-    sname_part="${sname:t}"
-    format_display_line "${sname_part}" "${(D)pwd_dir}"
-    disp="${REPLY_DISP}"
-    if [[ -n "${cur}" && "${sname}" == "${cur}" ]]; then
-      cur_line="${ACTIVE_COLOR}${disp}${RESET_COLOR}${tab}${sname}"
+  local -a rows=()
+  local cur_line="" name
+  for name in "${SESSIONS[@]}"; do
+    format_display_line "${name}" "${${(D)SESSION_ROOT[$name]}//[[:cntrl:]]/?}"
+    if [[ "${name}" == "${CUR_SESS}" ]]; then
+      cur_line="${ACTIVE_COLOR}${REPLY}${RESET_COLOR}${TAB}${name}"
     else
-      lines+=("${disp}${tab}${sname}")
+      rows+=("${REPLY}${TAB}${name}")
     fi
   done
+  join_picker_lines "${cur_line}" "${PREV_SESS}" "${(oi)rows[@]}"
+}
 
-  local -a sorted_lines=( "${(oi)lines[@]}" )
-  reorder_lines_with_previous "${prev_sess}" "${sorted_lines[@]}"
-  sorted_lines=( "${REPLY_LINES[@]}" )
+goto_session_by_name() {
+  session_file_for "$1"
+  kitty_action "goto_session ${(qq)REPLY}"
+}
 
-  print_fzf_lines "${cur_line}" "${sorted_lines[@]}"
+close_session_by_name() {
+  kitty_action "close_session ${(qq)1}" || return 1
+  session_file_for "$1"
+  rm -f -- "${REPLY}" 2>/dev/null || true
 }
 
 if [[ "${1:-}" == "--close-and-list" ]]; then
-  typeset target="${2:-}"
-  typeset cur="${3:-}"
-  typeset json=""
-  if [[ -n "${target}" && "${target}" != "${cur}" ]]; then
-    json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-    if ! has_active_processes "session" "${target}" "${json}"; then
-      "${KITTY_BIN}" @ close-window --match "session:${target}" 2>/dev/null || true
-      if [[ -f "${target}" ]]; then
-        rm -f "${target}" 2>/dev/null || true
-      elif [[ -f "${SESSION_DIR}/${target}" ]]; then
-        rm -f "${SESSION_DIR}/${target}" 2>/dev/null || true
-      fi
-      json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-      trigger_cleanup "${json}"
-    fi
-  fi
+  close_and_list load_sessions close_session_by_name build_active_lines "${2:-}"
+fi
 
-  typeset jq_out="$(get_sessions_data "${json}" "${launch_window_id:-0}")"
-  parse_jq_session_lines "${jq_out}"
-  build_active_lines "${REPLY_CUR_SESS}" "${REPLY_ACTIVE_SESSIONS_DATA}" "${REPLY_PREV_SESS}"
+typeset mode="pick"
+[[ "${1:-}" == "--active" ]] && mode="active"
+
+typeset -i zoxide_fd=-1
+[[ "${mode}" == "pick" ]] && exec {zoxide_fd}< <(zoxide query -l 2>/dev/null || true)
+
+load_sessions || fail
+cleanup_stale_at_exit "${SESSIONS[@]}"
+
+if [[ "${mode}" == "active" ]]; then
+  build_active_lines
+
+  run_kitty_fzf "${REPLY}" "Switch Session > " "ctrl-x" || exit 0
+  goto_session_by_name "${REPLY}" || fail
   exit 0
 fi
 
-typeset -U paths=()
-typeset -a zipped=() active_sessions=()
-typeset -i kitty_fd=0 zoxide_fd=0
-typeset active_sessions_data=""
-typeset raw_ls_data=""
-typeset safe_base=""
-typeset zoxide_out=""
-
-typeset active_mode=false
-typeset close_mode=false
-if [[ "${1:-}" == "--active" ]]; then
-  active_mode=true
-elif [[ "${1:-}" == "--close" ]]; then
-  close_mode=true
-fi
-
-if [[ "${active_mode}" == "true" || "${close_mode}" == "true" ]]; then
-  raw_ls_data="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-else
-  exec {kitty_fd}< <("${KITTY_BIN}" @ ls 2>/dev/null || true)
-  exec {zoxide_fd}< <(zoxide query -l 2>/dev/null || true)
-
-  raw_ls_data="$(< /dev/fd/$kitty_fd)"
-  zoxide_out="$(< /dev/fd/$zoxide_fd)"
-
-  exec {kitty_fd}<&-
-  exec {zoxide_fd}<&-
-
-  paths=( ${(f)zoxide_out} )
-  paths=( $paths[1,250] )
-fi
-
-typeset jq_output="$(get_sessions_data "${raw_ls_data}" "${launch_window_id:-0}")"
-parse_jq_session_lines "${jq_output}"
-trigger_cleanup "${raw_ls_data}"
-typeset cur_sess="${REPLY_CUR_SESS}"
-active_sessions_data="${REPLY_ACTIVE_SESSIONS_DATA}"
-
-if [[ -n "${active_sessions_data}" ]]; then
-  active_sessions=( ${(u)${${(f)active_sessions_data}%%${tab}*}:t} )
-fi
-
-session_exists() {
-  (( ${active_sessions[(I)${(b)1}]} ))
-}
-
-if [[ "${active_mode}" == "true" || "${close_mode}" == "true" ]]; then
-  typeset lines="$(build_active_lines "${cur_sess}" "${active_sessions_data}" "${REPLY_PREV_SESS}")"
-  if [[ -z "${lines}" ]]; then
-    echo "No active sessions found."
-    exit 0
-  fi
-
-  if [[ "${active_mode}" == "true" ]]; then
-    run_kitty_fzf_with_close "${0:a}" "${lines}" "Switch Session > " "ctrl-x"
-
-    if [[ $FZF_RC -ne 0 || -z "${FZF_SELECTED}" ]]; then
-      exit 0
-    fi
-
-    typeset selected_session="${FZF_SELECTED##*${tab}}"
-    "${KITTY_BIN}" @ action goto_session "${selected_session}"
-    exit 0
-  fi
-
-  if [[ "${close_mode}" == "true" ]]; then
-    run_kitty_fzf_with_close "${0:a}" "${lines}" "Close Session > " "enter"
-    exit 0
-  fi
-fi
+typeset -aU paths=( ${(f)"$(< /dev/fd/$zoxide_fd)"} "$HOME" )
+exec {zoxide_fd}<&-
 
 typeset cur_dir=""
-if [[ -n "${cur_sess}" ]]; then
-  if [[ -n "${active_sessions_data}" ]]; then
-    typeset pattern="${(b)cur_sess}${tab}*"
-    typeset -a matched=( ${(M)${(f)active_sessions_data}:#$~pattern} )
-    if (( ${#matched} )); then
-      cur_dir="${matched[1]#*${tab}}"
-    fi
-  fi
-  if [[ -z "${cur_dir}" ]]; then
-    typeset sf="${cur_sess}"
-    if [[ ! -r "${sf}" ]]; then
-      sf="${SESSION_DIR}/${cur_sess:t}"
-    fi
-    if [[ -r "${sf}" ]]; then
-      typeset content="$(< "${sf}")"
-      cur_dir="${content%%$'\n'*}"
-      cur_dir="${cur_dir#cd }"
-    fi
-  fi
-fi
+[[ -n "${CUR_SESS}" ]] && cur_dir="${SESSION_ROOT[$CUR_SESS]:-}"
 
-typeset p="" disp="" cur_line=""
+typeset p="" cur_line=""
+typeset -a rows=()
 for p in "${paths[@]}"; do
-  [[ -z "${p}" ]] && continue
-  disp="${(D)p}"
-  if [[ -n "${cur_dir}" && "${p}" == "${cur_dir}" ]]; then
-    cur_line="${ACTIVE_COLOR}${disp}${RESET_COLOR}${tab}${p}"
+  if [[ "${p}" == "${cur_dir}" ]]; then
+    cur_line="${ACTIVE_COLOR}${(D)p}${RESET_COLOR}${TAB}${p}"
   else
-    zipped+=("${disp}${tab}${p}")
+    rows+=("${(D)p}${TAB}${p}")
   fi
 done
+join_picker_lines "${cur_line}" "" "${rows[@]}"
 
-typeset -a picker=()
-[[ -n "${cur_line}" ]] && picker+=("${cur_line}")
-picker+=("${zipped[@]}")
+run_kitty_fzf "${REPLY}" "Select Session > " "" --no-sort || exit 0
 
-if (( ${#picker} == 0 )); then
-  echo "No directories found."
-  exit 0
-fi
+typeset real_target="${REPLY}"
 
-typeset picker_lines="${(F)picker}"
-
-run_kitty_fzf "${picker_lines}" "Select Session > " "" --no-sort
-
-typeset selected="${FZF_SELECTED}"
-typeset -i fzf_rc=$FZF_RC
-
-if [[ $fzf_rc -ne 0 || -z "${selected}" ]]; then
-  exit 0
-fi
-
-typeset selected_path="${selected##*${tab}}"
-
-if [[ ! -d "${selected_path}" ]]; then
-  echo "Directory not found: ${selected_path}"
-  exit 1
-fi
-
-typeset real_target="${selected_path%/}"
-[[ -z "${real_target}" ]] && real_target="/"
-
-typeset base_name="${real_target:t}"
-
-sanitize "${base_name}"; safe_base="${REPLY}"
-
-typeset existing_session=""
-if [[ -n "${active_sessions_data}" ]]; then
-  typeset pattern="*${tab}${(b)real_target}"
-  typeset -a matched=( ${(M)${(f)active_sessions_data}:#$~pattern} )
-
-  if (( ${#matched} )); then
-    existing_session="${matched[1]%%${tab}*}"
-  else
-    typeset real_target_abs="${real_target:A}"
-    pattern="*${tab}${(b)real_target_abs}"
-    matched=( ${(M)${(f)active_sessions_data}:#$~pattern} )
-
-    if (( ${#matched} )); then
-      existing_session="${matched[1]%%${tab}*}"
-    else
-      typeset line active_sname pwd_dir
-      for line in "${(f)active_sessions_data}"; do
-        active_sname="${line%%${tab}*}"
-        pwd_dir="${line#*${tab}}"
-        [[ -z "$active_sname" || -z "$pwd_dir" ]] && continue
-        if [[ "${pwd_dir:A}" == "${real_target_abs}" ]]; then
-          existing_session="${active_sname}"
-          break
-        fi
-      done
-    fi
+typeset existing_session="" name="" root=""
+typeset real_target_abs="${real_target:A}"
+for name in "${SESSIONS[@]}"; do
+  root="${SESSION_ROOT[$name]}"
+  [[ -n "${root}" ]] || continue
+  if [[ "${root}" == "${real_target}" || "${root:A}" == "${real_target_abs}" ]]; then
+    existing_session="${name}"
+    break
   fi
-fi
+done
 
 zoxide add "${real_target}" >/dev/null 2>&1 < /dev/null &!
 
 if [[ -n "${existing_session}" ]]; then
-  "${KITTY_BIN}" @ action goto_session "${existing_session}"
+  goto_session_by_name "${existing_session}" || fail
   exit 0
 fi
 
+sanitize "${real_target:t}"
+typeset safe_base="${REPLY}"
 typeset session_name="${safe_base:-root}"
-if session_exists "${session_name}"; then
-  typeset parent_name="${real_target:h:t}"
-  parent_name="${parent_name#.}"
-  if [[ -n "${parent_name}" ]]; then
-    sanitize "${parent_name}"; typeset safe_parent="${REPLY}"
-    session_name="${safe_parent}-${safe_base}"
-  fi
-
-  if session_exists "${session_name}"; then
-    session_name="${safe_base}-$$"
-  fi
+typeset -a taken=( "${(@L)SESSIONS}" )
+if (( ${taken[(Ie)${(L)session_name}]} )); then
+  sanitize "${real_target:h:t}"
+  [[ -n "${REPLY}" ]] && session_name="${REPLY}-${session_name}"
+  (( ${taken[(Ie)${(L)session_name}]} )) && session_name="${safe_base:-root}-$$"
 fi
 
-[[ -d "${SESSION_DIR}" ]] || mkdir -p "${SESSION_DIR}"
-typeset session_file="${SESSION_DIR}/${session_name}"
-
-cat >"${session_file}" <<EOF
-cd ${real_target}
-launch
-EOF
-
-"${KITTY_BIN}" @ action goto_session "${session_file}"
+mkdir -p "${SESSION_DIR}"
+session_file_for "${session_name}"
+typeset cd_path="${real_target//\$/\$\$}"
+[[ "${cd_path}" == */ ]] || cd_path+="/"
+print -rl -- "cd ${cd_path}" "launch" > "${REPLY}"
+kitty_action "goto_session ${(qq)REPLY}" || fail
