@@ -1,29 +1,80 @@
-#!/usr/bin/env -S zsh -f
+#!/bin/zsh -f
 
 source "${0:a:h}/common"
 
-typeset -i all_mode="${KT_ALL:-0}"
+typeset -i all_mode=0
 if [[ "${1:-}" == "--all" ]]; then
   all_mode=1
+  RELOAD_ARGS=(--all)
   shift
 fi
 
+typeset -a SESSIONS=()
+typeset PREV_TAB=""
+
+kitty_focus_tab() {
+  [[ "${1:-}" == <-> ]] || return 0
+  kitty_rc focus-tab "{\"match\":\"id:$1\"}"
+}
+
+kitty_close_tab() {
+  [[ "${1:-}" == <-> ]] || return 0
+  kitty_rc close-tab "{\"match\":\"id:$1\",\"ignore_no_match\":true}"
+}
+
+typeset -r TABS_FILTER='
+  close_and(
+    .[].tabs[] | select((.id|tostring) == $drop) | .windows[];
+    map(.tabs |= map(select((.id|tostring) != $drop)));
+
+    launch_tab as $launch_tab
+    | ($launch_tab | tab_session) as $sess
+    | [ .[].tabs[] | select($all == "1" or $sess == null or tab_session == $sess) ] as $tabs
+    | (
+        [ $tabs[] | select(.id != $launch_tab.id) ]
+        | max_by([.windows[].last_focused_at] | max)
+        | .id // "" | tostring
+      ) as $prev_tab_id
+    | "PREV_TAB_ID:\($prev_tab_id)",
+      "SESSIONS:\([ .[].tabs[].windows[].session_name | nonempty ] | unique | join("\t"))",
+      (
+        $tabs[]
+        | (.id == $launch_tab.id) as $cur
+        | [ .windows[] | select($w == 0 or .id != $w) ] as $wins
+        | (($wins | max_by(.last_focused_at)) // .windows[0]) as $aw
+        | ($aw.foreground_processes // []) as $fp
+        | ($fp | min_by(.pid) | .cwd) as $fg_cwd
+        | ($fg_cwd // $aw.cwd // $aw.env.PWD // "") as $aw_cwd
+        | [ (.id|tostring),
+            (if $cur then "1" else "0" end),
+            (
+              if $aw | busy then
+                ($aw.title // .title) | rtrimstr(" ")
+              else
+                ($aw.session_name | nonempty)
+                // ($aw_cwd | split("/") | last | nonempty)
+                // "/"
+              end
+            ),
+            ($fg_cwd // ""),
+            ($aw.env.PWD // $aw.cwd // "")
+          ]
+        | @tsv
+      )
+  )
+'
+
+load_tabs() {
+  kitty_ls "${1:-}" "${TABS_FILTER}" "PREV_TAB_ID SESSIONS" --arg all "${all_mode}" || return 1
+  PREV_TAB="${TAGS[PREV_TAB_ID]}"
+  SESSIONS=( ${(ps:$TAB:)TAGS[SESSIONS]} )
+}
+
 build_lines() {
-  local tabs_data="${1:-}"
-  [[ -z "${tabs_data}" ]] && return 0
-
-  local -a lines=( ${(f)tabs_data} )
-  local prev_tab_id="${${lines[1]:-}#PREV_TAB_ID:}"
-  local -a tab_lines=( ${lines[@][2,-1]} )
-
-  local tab_id is_current title disp cur_line="" line
-  local proc_cwd win_cwd final_cwd win_p proc_p
-  local -a rest=() parts=()
-  for line in "${tab_lines[@]}"; do
-    parts=( "${(@ps:$tab:)line}" )
-    tab_id="${parts[1]:-}"
-    is_current="${parts[2]:-}"
-    title="${parts[3]:-}"
+  local line cur_line="" proc_cwd win_cwd final_cwd win_p proc_p
+  local -a rows=() parts=()
+  for line in "${ROWS[@]}"; do
+    parts=( "${(@ps:$TAB:)line}" )
     proc_cwd="${parts[4]:-}"
     win_cwd="${parts[5]:-}"
     final_cwd="${proc_cwd:-$win_cwd}"
@@ -36,58 +87,26 @@ build_lines() {
       fi
     fi
 
-    format_display_line "${title}" "${(D)final_cwd}"
-    disp="${REPLY_DISP}"
-    if [[ "${is_current}" == "1" ]]; then
-      cur_line="${ACTIVE_COLOR}${disp}${RESET_COLOR}${tab}${tab_id}"
+    format_display_line "${parts[3]:-}" "${(D)final_cwd}"
+    if [[ "${parts[2]:-}" == "1" ]]; then
+      cur_line="${ACTIVE_COLOR}${REPLY}${RESET_COLOR}${TAB}${parts[1]}"
     else
-      rest+=("${disp}${tab}${tab_id}")
+      rows+=("${REPLY}${TAB}${parts[1]}")
     fi
   done
-
-  reorder_lines_with_previous "${prev_tab_id}" "${rest[@]}"
-  rest=( "${REPLY_LINES[@]}" )
-
-  print_fzf_lines "${cur_line}" "${rest[@]}"
+  join_picker_lines "${cur_line}" "${PREV_TAB}" "${rows[@]}"
 }
 
 if [[ "${1:-}" == "--close-and-list" ]]; then
-  typeset target="${2:-}"
-  typeset cur="${3:-}"
-  typeset json=""
-  if [[ -n "${target}" && "${target}" != "${cur}" ]]; then
-    json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-    if ! has_active_processes "tab" "${target}" "${json}"; then
-      "${KITTY_BIN}" @ close-tab --match "id:${target}" 2>/dev/null || true
-      json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-      trigger_cleanup "${json}"
-    fi
-  fi
-  typeset tabs_data="$(get_tabs_data "${json}" "${launch_window_id:-0}" "${all_mode:-0}")"
-  build_lines "${tabs_data}"
-  exit 0
+  close_and_list load_tabs kitty_close_tab build_lines "${2:-}"
 fi
 
-typeset main_json="$("${KITTY_BIN}" @ ls 2>/dev/null || true)"
-trigger_cleanup "${main_json}"
+load_tabs || fail
+cleanup_stale_at_exit "${SESSIONS[@]}"
 
-typeset main_tabs_data="$(get_tabs_data "${main_json}" "${launch_window_id:-0}" "${all_mode:-0}")"
-typeset lines="$(build_lines "${main_tabs_data}")"
-if [[ -z "${lines}" ]]; then
-  echo "No tabs found."
-  exit 0
-fi
-
-export KT_ALL="${all_mode}"
-
+build_lines
 typeset prompt_label="Switch Tab > "
-[[ "${all_mode}" == "1" ]] && prompt_label="Switch Tab (all) > "
+(( all_mode )) && prompt_label="Switch Tab (all) > "
 
-run_kitty_fzf_with_close "${0:a}" "${lines}" "${prompt_label}" "ctrl-x" --no-sort
-
-if [[ $FZF_RC -ne 0 || -z "${FZF_SELECTED}" ]]; then
-  exit 0
-fi
-
-typeset selected_tab="${FZF_SELECTED##*${tab}}"
-"${KITTY_BIN}" @ focus-tab --match "id:${selected_tab}" 2>/dev/null || true
+run_kitty_fzf "${REPLY}" "${prompt_label}" "ctrl-x" --no-sort || exit 0
+kitty_focus_tab "${REPLY}" || fail
