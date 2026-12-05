@@ -1,4 +1,3 @@
-local geometry = require("hs.geometry")
 local screen = require("hs.screen")
 local window = require("hs.window")
 
@@ -9,6 +8,10 @@ local mainScreen = screen.mainScreen
 local orderedWindows = window.orderedWindows
 local visibleWindows = window.visibleWindows
 
+local OUTER_MARGIN = 3
+local INNER_MARGIN = OUTER_MARGIN / 2
+local STEP = 20
+
 local whitelist = {
   ["Brave Browser"] = true,
   ["Helium"] = true,
@@ -17,310 +20,233 @@ local whitelist = {
   ["kitty"] = true,
 }
 
-local function withFocused(fn)
-  local win = focusedWindow()
-  if win then
-    return fn(win)
-  end
+local function isWhitelisted(win)
+  local app = win:application()
+  return app and whitelist[app:title()] or false
 end
 
-local function focusScreen(iScreen)
-  local windowToFocus = desktop()
-  for _, win in ipairs(orderedWindows()) do
-    if win:screen() == iScreen then
-      windowToFocus = win
-      break
+local function sortedScreens()
+  local screens = allScreens()
+  table.sort(screens, function(a, b)
+    local fa, fb = a:frame(), b:frame()
+    if fa.x ~= fb.x then
+      return fa.x < fb.x
+    end
+    return fa.y < fb.y
+  end)
+  return screens
+end
+
+local function screenAtOffset(from, offset)
+  local screens = sortedScreens()
+  for i, s in ipairs(screens) do
+    if s == from then
+      return screens[(i - 1 + offset) % #screens + 1]
     end
   end
-  if windowToFocus then
-    windowToFocus:focus()
+end
+
+local function withFocused(fn)
+  return function()
+    local win = focusedWindow()
+    if win then
+      fn(win)
+    end
   end
 end
 
-local function focusScreenByIndex(d)
-  local displays = allScreens()
-  if not displays[d] then
+local function focusScreen(target)
+  if not target then
     return
   end
-  focusScreen(displays[d])
-end
-
-local function moveWindowScreenWestWithWrap(win)
-  local screenBefore = win:screen()
-  win:moveOneScreenWest(false, true)
-  if win:screen() == screenBefore then
-    win:moveOneScreenEast(false, true)
+  for _, win in ipairs(orderedWindows()) do
+    if win:screen() == target then
+      win:focus()
+      return
+    end
+  end
+  local desk = desktop()
+  if desk then
+    desk:focus()
   end
 end
 
-local function moveWindowScreenEastWithWrap(win)
-  local screenBefore = win:screen()
-  win:moveOneScreenEast(false, true)
-  if win:screen() == screenBefore then
-    win:moveOneScreenWest(false, true)
+local function moveWindowToFraction(win, x1, y1, x2, y2)
+  local left = (x1 == 0) and OUTER_MARGIN or INNER_MARGIN
+  local right = (x2 == 1) and OUTER_MARGIN or INNER_MARGIN
+  local top = (y1 == 0) and OUTER_MARGIN or INNER_MARGIN
+  local bottom = (y2 == 1) and OUTER_MARGIN or INNER_MARGIN
+
+  local f = win:screen():frame()
+  win:setFrame({
+    x = f.x + f.w * x1 + left,
+    y = f.y + f.h * y1 + top,
+    w = f.w * (x2 - x1) - (left + right),
+    h = f.h * (y2 - y1) - (top + bottom),
+  })
+end
+
+local function fractionMover(x1, y1, x2, y2)
+  return withFocused(function(win)
+    moveWindowToFraction(win, x1, y1, x2, y2)
+  end)
+end
+
+local function fixedSizeMover(width, height)
+  return withFocused(function(win)
+    local f = win:screen():frame()
+    local w, h = math.min(width, f.w), math.min(height, f.h)
+    win:setFrame({ x = f.x + (f.w - w) / 2, y = f.y + (f.h - h) / 2, w = w, h = h })
+  end)
+end
+
+local function frameAdjuster(dx, dy, dw, dh)
+  return withFocused(function(win)
+    local f = win:frame()
+    f.x, f.y, f.w, f.h = f.x + dx, f.y + dy, f.w + dw, f.h + dh
+    win:setFrame(f)
+  end)
+end
+
+local function screenFocuser(offset)
+  return withFocused(function(win)
+    focusScreen(screenAtOffset(win:screen(), offset))
+  end)
+end
+
+local function moveToScreen(win, target)
+  if target then
+    win:moveToScreen(target, false, true)
   end
 end
 
-local function moveWindowToFixedSize(width, height, win)
-  win = win or focusedWindow()
-  if not win then
-    return
-  end
-  local frame = win:screen():frame()
-  local x = (frame.w - width) / 2 + frame.x
-  local y = (frame.h - height) / 2 + frame.y
-
-  win:setFrame({ x = x, y = y, w = width, h = height })
+local function screenMover(offset)
+  return withFocused(function(win)
+    moveToScreen(win, screenAtOffset(win:screen(), offset))
+  end)
 end
 
-local function moveWindowToFraction(x1, y1, x2, y2, win)
-  win = win or focusedWindow()
-  if not win then
-    return
-  end
-
-  local outerMargin = 3
-  local innerMargin = outerMargin / 2
-
-  local leftMargin = (x1 == 0) and outerMargin or innerMargin
-  local rightMargin = (x2 == 1) and outerMargin or innerMargin
-  local topMargin = (y1 == 0) and outerMargin or innerMargin
-  local bottomMargin = (y2 == 1) and outerMargin or innerMargin
-
-  local screenFrame = win:screen():frame()
-  local newFrame = geometry.rect(
-    screenFrame.x + (screenFrame.w * x1) + leftMargin,
-    screenFrame.y + (screenFrame.h * y1) + topMargin,
-    (screenFrame.w * (x2 - x1)) - (leftMargin + rightMargin),
-    (screenFrame.h * (y2 - y1)) - (topMargin + bottomMargin)
-  )
-
-  win:setFrame(newFrame)
+local function directionFocuser(method)
+  return withFocused(function(win)
+    local candidates = {}
+    for _, w in ipairs(win:otherWindowsSameScreen()) do
+      if isWhitelisted(w) then
+        candidates[#candidates + 1] = w
+      end
+    end
+    win[method](win, candidates)
+  end)
 end
 
-local function centerWindow(win)
-  win:centerOnScreen(nil, true)
-end
-
-local function makeResizer(deltaX, deltaY)
-  return function(win)
-    local frame = win:frame()
-    frame.w = frame.w + deltaX
-    frame.h = frame.h + deltaY
-
-    win:setFrame(frame)
-  end
-end
-
-local function makeMover(deltaX, deltaY)
-  return function(win)
-    local frame = win:frame()
-    frame.x = frame.x + deltaX
-    frame.y = frame.y + deltaY
-
-    win:setFrame(frame)
-  end
-end
-
-local function makeMaximizer(x1, y1, x2, y2)
+local function allWindowsMaximizer(apply)
   return function()
     local activeScreen = mainScreen()
-
     for _, win in ipairs(visibleWindows()) do
-      local app = win:application()
-      local appName = app and app:title()
-
-      if appName and whitelist[appName] and win:isStandard() and win:screen() == activeScreen then
-        if x1 and y1 and x2 and y2 then
-          moveWindowToFraction(x1, y1, x2, y2, win)
-        else
-          win:maximize()
-        end
+      if isWhitelisted(win) and win:isStandard() and win:screen() == activeScreen then
+        apply(win)
       end
     end
   end
 end
 
-local directionMethods = {
-  east = "focusWindowEast",
-  west = "focusWindowWest",
-  north = "focusWindowNorth",
-  south = "focusWindowSouth",
-}
-
-local function makeDirectionFocuser(direction)
-  return function()
-    local win = focusedWindow()
-    if not win then
-      return
-    end
-    local candidateWindows = {}
-
-    for _, w in ipairs(win:otherWindowsSameScreen()) do
-      local app = w:application()
-      local appName = app and app:title()
-
-      if appName and whitelist[appName] then
-        table.insert(candidateWindows, w)
-      end
-    end
-
-    local method = directionMethods[direction]
-    win[method](win, candidateWindows)
-  end
-end
-
-local function focusPreviousScreen(win)
-  focusScreen(win:screen():previous())
-end
-
-local function focusNextScreen(win)
-  focusScreen(win:screen():next())
-end
-
-local function makeDisplayMover(d)
-  return function()
-    local win = focusedWindow()
-    if not win then
-      return
-    end
-    local displays = allScreens()
-    if not displays[d] then
-      return
-    end
-    win:moveToScreen(displays[d], false, true)
-  end
-end
-
-local function makeScreenFocuser(d)
-  return function()
-    focusScreenByIndex(d)
-  end
-end
-
-local function maximizeToUnit(win)
-  win:moveToUnit("[0,0,100,100]")
-end
-
-local function makeFractionMover(x1, y1, x2, y2)
-  return function()
-    moveWindowToFraction(x1, y1, x2, y2)
-  end
-end
-
-local function makeFixedSizeMover(width, height)
-  return function()
-    moveWindowToFixedSize(width, height)
-  end
-end
-
-Hyper:bind({}, "[", function()
-  withFocused(focusPreviousScreen)
-end)
-
-Hyper:bind({}, "]", function()
-  withFocused(focusNextScreen)
-end)
-
-Hyper:bind({ "alt" }, "[", function()
-  withFocused(moveWindowScreenWestWithWrap)
-end)
-Hyper:bind({ "alt" }, "]", function()
-  withFocused(moveWindowScreenEastWithWrap)
-end)
-
-Hyper:bind({ "cmd" }, "[", function()
-  withFocused(moveWindowScreenWestWithWrap)
-end)
-Hyper:bind({ "cmd" }, "]", function()
-  withFocused(moveWindowScreenEastWithWrap)
-end)
-
-Hyper:bind({}, ";", makeFractionMover(0, 0, 1, 1))
-Hyper:bind({}, "'", function()
-  withFocused(maximizeToUnit)
-end)
-
-Hyper:bind({}, "h", makeDirectionFocuser("west"))
-Hyper:bind({}, "j", makeDirectionFocuser("south"))
-Hyper:bind({}, "k", makeDirectionFocuser("north"))
-Hyper:bind({}, "l", makeDirectionFocuser("east"))
-
-Hyper:bind({ "cmd" }, "p", function()
-  withFocused(centerWindow)
-end)
-Hyper:bind({}, "p", makeFixedSizeMover(1300, 810))
-
-Hyper:bind({ "alt" }, "p", makeFractionMover(0.33, 0, 0.67, 1))
-Hyper:bind({ "ctrl" }, "p", makeFractionMover(0, 0.33, 1, 0.67))
-
-Hyper:bind({ "cmd" }, "'", makeMaximizer())
-Hyper:bind({ "cmd" }, ";", makeMaximizer(0, 0, 1, 1))
-
-local fractionalLayouts = {
-  -- Half Screen (cmd + hjkl)
-  { modifiers = { "cmd" }, key = "h", rect = { 0, 0, 0.5, 1 } },
-  { modifiers = { "cmd" }, key = "j", rect = { 0, 0.5, 1, 1 } },
-  { modifiers = { "cmd" }, key = "k", rect = { 0, 0, 1, 0.5 } },
-  { modifiers = { "cmd" }, key = "l", rect = { 0.5, 0, 1, 1 } },
-
-  -- Two-Thirds Screen (cmd + yuio)
-  { modifiers = { "cmd" }, key = "y", rect = { 0, 0, 0.67, 1 } },
-  { modifiers = { "cmd" }, key = "u", rect = { 0, 0.33, 1, 1 } },
-  { modifiers = { "cmd" }, key = "i", rect = { 0, 0, 1, 0.67 } },
-  { modifiers = { "cmd" }, key = "o", rect = { 0.33, 0, 1, 1 } },
-
-  -- One-Third Screen (alt + yuio)
-  { modifiers = { "alt" }, key = "y", rect = { 0, 0, 0.33, 1 } },
-  { modifiers = { "alt" }, key = "u", rect = { 0, 0.67, 1, 1 } },
-  { modifiers = { "alt" }, key = "i", rect = { 0, 0, 1, 0.33 } },
-  { modifiers = { "alt" }, key = "o", rect = { 0.67, 0, 1, 1 } },
-
-  -- Quadrants (arrow keys)
-  { modifiers = {}, key = "Left", rect = { 0, 0, 0.5, 0.5 } },
-  { modifiers = {}, key = "Down", rect = { 0, 0.5, 0.5, 1 } },
-  { modifiers = {}, key = "Up", rect = { 0.5, 0, 1, 0.5 } },
-  { modifiers = {}, key = "Right", rect = { 0.5, 0.5, 1, 1 } },
-}
-
-for _, layout in ipairs(fractionalLayouts) do
-  Hyper:bind(
-    layout.modifiers,
-    layout.key,
-    makeFractionMover(layout.rect[1], layout.rect[2], layout.rect[3], layout.rect[4])
-  )
-end
-
--- Resizing (yuio keys)
-local resizeDirections = {
-  y = { -20, 0 },
-  u = { 0, 20 },
-  i = { 0, -20 },
-  o = { 20, 0 },
-}
-for key, delta in pairs(resizeDirections) do
-  local resizer = makeResizer(delta[1], delta[2])
-  Hyper:bind({}, key, function()
-    withFocused(resizer)
-  end)
-end
-
--- Moving (ctrl + hjkl)
-local moveDirections = {
-  h = { -20, 0 },
-  j = { 0, 20 },
-  k = { 0, -20 },
-  l = { 20, 0 },
-}
-for key, delta in pairs(moveDirections) do
-  local mover = makeMover(delta[1], delta[2])
-  Hyper:bind({ "ctrl" }, key, function()
-    withFocused(mover)
-  end)
+Hyper:bind({}, "[", screenFocuser(-1))
+Hyper:bind({}, "]", screenFocuser(1))
+for _, mods in ipairs({ { "alt" }, { "cmd" } }) do
+  Hyper:bind(mods, "[", screenMover(-1))
+  Hyper:bind(mods, "]", screenMover(1))
 end
 
 for i = 1, 3 do
-  local numStr = tostring(i)
-  Hyper:bind({ "cmd" }, numStr, makeDisplayMover(i))
-  Hyper:bind({}, numStr, makeScreenFocuser(i))
+  local key = tostring(i)
+  Hyper:bind({}, key, function()
+    focusScreen(sortedScreens()[i])
+  end)
+  Hyper:bind(
+    { "cmd" },
+    key,
+    withFocused(function(win)
+      moveToScreen(win, sortedScreens()[i])
+    end)
+  )
+end
+
+Hyper:bind({}, ";", fractionMover(0, 0, 1, 1))
+Hyper:bind(
+  {},
+  "'",
+  withFocused(function(win)
+    win:maximize()
+  end)
+)
+Hyper:bind(
+  { "cmd" },
+  ";",
+  allWindowsMaximizer(function(win)
+    moveWindowToFraction(win, 0, 0, 1, 1)
+  end)
+)
+Hyper:bind(
+  { "cmd" },
+  "'",
+  allWindowsMaximizer(function(win)
+    win:maximize()
+  end)
+)
+
+Hyper:bind({}, "h", directionFocuser("focusWindowWest"))
+Hyper:bind({}, "j", directionFocuser("focusWindowSouth"))
+Hyper:bind({}, "k", directionFocuser("focusWindowNorth"))
+Hyper:bind({}, "l", directionFocuser("focusWindowEast"))
+
+Hyper:bind({}, "p", fixedSizeMover(1300, 810))
+Hyper:bind(
+  { "cmd" },
+  "p",
+  withFocused(function(win)
+    win:centerOnScreen(nil, true)
+  end)
+)
+Hyper:bind({ "alt" }, "p", fractionMover(1 / 3, 0, 2 / 3, 1))
+Hyper:bind({ "ctrl" }, "p", fractionMover(0, 1 / 3, 1, 2 / 3))
+
+local fractionalLayouts = {
+  { { "cmd" }, "h", 0, 0, 1 / 2, 1 },
+  { { "cmd" }, "j", 0, 1 / 2, 1, 1 },
+  { { "cmd" }, "k", 0, 0, 1, 1 / 2 },
+  { { "cmd" }, "l", 1 / 2, 0, 1, 1 },
+
+  { { "cmd" }, "y", 0, 0, 2 / 3, 1 },
+  { { "cmd" }, "u", 0, 1 / 3, 1, 1 },
+  { { "cmd" }, "i", 0, 0, 1, 2 / 3 },
+  { { "cmd" }, "o", 1 / 3, 0, 1, 1 },
+
+  { { "alt" }, "y", 0, 0, 1 / 3, 1 },
+  { { "alt" }, "u", 0, 2 / 3, 1, 1 },
+  { { "alt" }, "i", 0, 0, 1, 1 / 3 },
+  { { "alt" }, "o", 2 / 3, 0, 1, 1 },
+
+  { {}, "Left", 0, 0, 1 / 2, 1 / 2 },
+  { {}, "Down", 0, 1 / 2, 1 / 2, 1 },
+  { {}, "Up", 1 / 2, 0, 1, 1 / 2 },
+  { {}, "Right", 1 / 2, 1 / 2, 1, 1 },
+}
+
+for _, l in ipairs(fractionalLayouts) do
+  Hyper:bind(l[1], l[2], fractionMover(l[3], l[4], l[5], l[6]))
+end
+
+local adjustments = {
+  { {}, "y", 0, 0, -STEP, 0 },
+  { {}, "u", 0, 0, 0, STEP },
+  { {}, "i", 0, 0, 0, -STEP },
+  { {}, "o", 0, 0, STEP, 0 },
+  { { "ctrl" }, "h", -STEP, 0, 0, 0 },
+  { { "ctrl" }, "j", 0, STEP, 0, 0 },
+  { { "ctrl" }, "k", 0, -STEP, 0, 0 },
+  { { "ctrl" }, "l", STEP, 0, 0, 0 },
+}
+
+for _, a in ipairs(adjustments) do
+  local fn = frameAdjuster(a[3], a[4], a[5], a[6])
+  Hyper:bind(a[1], a[2], fn, nil, fn)
 end

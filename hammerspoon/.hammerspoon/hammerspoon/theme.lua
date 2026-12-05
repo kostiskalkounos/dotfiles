@@ -1,13 +1,13 @@
 local caffeinate = hs.caffeinate
 local configdir = hs.configdir
 local console = hs.console
+local delayed = hs.timer.delayed
 local distributednotifications = hs.distributednotifications
 local fs = hs.fs
 local host = hs.host
 local screen = hs.screen
 local spaces = hs.spaces
 local task = hs.task
-local timer = hs.timer
 
 local function normalizeURL(url)
   if type(url) ~= "string" then
@@ -18,14 +18,14 @@ end
 
 local THEME_CONFIGS = {
   [true] = {
-    name = "Dark",
+    name = "dark",
     signal = "USR1",
     plutil = "Default",
     btop = "tokyo-storm",
     wallpaper = normalizeURL(fs.urlFromPath(configdir .. "/wallpapers/catalina.jpg")),
   },
   [false] = {
-    name = "Light",
+    name = "light",
     signal = "USR2",
     plutil = "Default Light",
     btop = "kanagawa-lotus",
@@ -42,35 +42,32 @@ local currentThemeIsDark = isSystemDark()
 console.darkMode(currentThemeIsDark)
 
 local function syncWallpapers()
-  local normalizedTarget = THEME_CONFIGS[currentThemeIsDark].wallpaper
-
-  if not normalizedTarget then
+  local target = THEME_CONFIGS[currentThemeIsDark].wallpaper
+  if not target then
     return
   end
 
   for _, s in ipairs(screen.allScreens()) do
     pcall(function()
-      if normalizeURL(s:desktopImageURL()) ~= normalizedTarget then
-        s:desktopImageURL(normalizedTarget)
+      if normalizeURL(s:desktopImageURL()) ~= target then
+        s:desktopImageURL(target)
       end
     end)
   end
 end
 
-timer.doAfter(0, syncWallpapers)
-
 local cmdTemplate = [=[
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 mkdir -p $HOME/.cache/zsh
-echo "{{THEME_LOWER}}" > $HOME/.cache/zsh/theme
+echo "{{THEME}}" > $HOME/.cache/zsh/theme
 
 {{RUN_OSASCRIPT}}
 
 {
-  pids=$(ps -ww -o pid= -o tty= -o args= | awk '$2 != "??" && ($3 ~ /(\/|^)-?zsh$/) {
+  pids=$(ps -ww -o pid= -o args= | awk '$2 ~ /(\/|^)-?zsh$/ {
     interactive = 1
-    for (i = 4; i <= NF; i++) {
+    for (i = 3; i <= NF; i++) {
       if ($i !~ /^-[il]+$/ && $i !~ /^--(login|interactive)$/) {
         interactive = 0
         break
@@ -83,76 +80,54 @@ echo "{{THEME_LOWER}}" > $HOME/.cache/zsh/theme
 
 {
   for s in $HOME/.cache/nvim/sockets/nvim-*.sock(N); do
-    if [ -S "$s" ]; then
-      filename=${s##*/}
-      pid=${filename#nvim-}
-      pid=${pid%.sock}
-      if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-        nvim --headless -u NONE -i NONE --server "$s" --remote-expr "luaeval('pcall(function() vim.o.background=\"{{THEME_LOWER}}\" end)', '')" >/dev/null 2>&1 < /dev/null &!
-      else
-        rm "$s"
-      fi
+    [ -S "$s" ] || continue
+    pid=${${s##*/nvim-}%.sock}
+    if [[ "$pid" == <-> ]] && kill -0 "$pid" 2>/dev/null; then
+      nvim --headless -u NONE -i NONE --server "$s" --remote-expr "luaeval('pcall(function() vim.o.background=\"{{THEME}}\" end)', '')" >/dev/null 2>&1 < /dev/null &!
+    else
+      rm -f "$s"
     fi
   done
 } >/dev/null 2>&1 < /dev/null &!
 
-pgrep tmux >/dev/null && {
-  [ -f "$HOME/.tmux/{{THEME_LOWER}}.conf" ] && tmux source-file "$HOME/.tmux/{{THEME_LOWER}}.conf"
+pgrep -qx tmux && {
+  [ -f "$HOME/.tmux/{{THEME}}.conf" ] && tmux source-file "$HOME/.tmux/{{THEME}}.conf"
   tmux list-clients -F '#{client_name}' 2>/dev/null | xargs -I {} tmux refresh-client -t '{}'
 } >/dev/null 2>&1 < /dev/null &!
 
-# Update all config files concurrently to achieve 100% simultaneous transition speeds
 {
   [ -f $HOME/.gemini/settings.json ] && {
-    plutil -replace ui.theme -string "{{PLUTIL_THEME}}" $HOME/.gemini/settings.json >/dev/null 2>&1 && plutil -convert json -r $HOME/.gemini/settings.json >/dev/null 2>&1
+    plutil -replace ui.theme -string "{{PLUTIL_THEME}}" $HOME/.gemini/settings.json && plutil -convert json -r $HOME/.gemini/settings.json
   } &
 
-  {
-    for dir in "$HOME/.config/k9s" "$HOME/Library/Application Support/k9s"; do
-      [ -d "$dir/skins" ] && {
-        cp -f "$dir/skins/{{THEME_LOWER}}.yaml" "$dir/skins/current.yaml"
-        touch "$dir/config.yaml" 2>/dev/null
-      }
-    done
+  [ -d $HOME/.config/k9s/skins ] && {
+    cp -f $HOME/.config/k9s/skins/{{THEME}}.yaml $HOME/.config/k9s/skins/current.yaml && touch $HOME/.config/k9s/config.yaml
   } &
 
   [ -f $HOME/.config/btop/btop.conf ] && {
-    sed -i '' \
-      -e 's/^color_theme = .*/color_theme = "{{BTOP_THEME}}"/' \
-      -e 's/^theme_background = .*/theme_background = False/' \
-      -e 's/^vim_keys = .*/vim_keys = True/' \
-      $HOME/.config/btop/btop.conf && pkill -USR2 -x btop
-  } &
-
-  [ -f $HOME/.config/kitty/kitty.conf ] && {
-    cp -f $HOME/.config/kitty/{{THEME_LOWER}}-theme.auto.conf $HOME/.config/kitty/current-theme.conf && pkill -USR1 -x kitty
+    sed -i '' -e 's/^color_theme = .*/color_theme = "{{BTOP_THEME}}"/' $HOME/.config/btop/btop.conf && pkill -USR2 -x btop
   } &
 
   wait
 } >/dev/null 2>&1 < /dev/null
 ]=]
 
-local activeTasks = {}
-local currentZshTask = nil
+---@diagnostic disable-next-line: unused-local
+local currentTask = nil
 
 local function applyTheme(isDark)
-  local actualDark = isSystemDark()
-  if currentThemeIsDark == isDark and actualDark == isDark then
+  local systemDark = isSystemDark()
+  if currentThemeIsDark == isDark and systemDark == isDark then
     return
   end
 
-  if currentZshTask and currentZshTask:isRunning() then
-    currentZshTask:terminate()
-  end
-
   currentThemeIsDark = isDark
-
   local cfg = THEME_CONFIGS[isDark]
-  console.darkMode(isDark)
 
+  console.darkMode(isDark)
   syncWallpapers()
 
-  local runOsascript = actualDark ~= isDark
+  local runOsascript = systemDark ~= isDark
       and string.format(
         "osascript -e 'tell app \"System Events\" to tell appearance preferences to set dark mode to %s' >/dev/null 2>&1 < /dev/null &!",
         tostring(isDark)
@@ -164,93 +139,49 @@ local function applyTheme(isDark)
     RUN_OSASCRIPT = runOsascript,
     PLUTIL_THEME = cfg.plutil,
     SIGNAL = cfg.signal,
-    THEME_LOWER = cfg.name:lower(),
+    THEME = cfg.name,
   })
 
-  local zshTask
-  zshTask = task.new("/bin/zsh", function()
-    activeTasks[zshTask] = nil
+  ---@diagnostic disable-next-line: unused-local
+  currentTask = task.new("/bin/zsh", nil, { "-c", cmd }):start()
+end
 
-    if currentZshTask == zshTask then
-      currentZshTask = nil
-    end
-  end, { "-c", cmd })
-
-  currentZshTask = zshTask
-  activeTasks[zshTask] = true
-
-  local ok, success = pcall(function()
-    return zshTask:start()
-  end)
-  if not (ok and success) then
-    activeTasks[zshTask] = nil
-    if currentZshTask == zshTask then
-      currentZshTask = nil
-    end
-    currentThemeIsDark = isSystemDark()
-  end
+local function applySystemTheme()
+  applyTheme(isSystemDark())
 end
 
 Hyper:bind({}, "/", function()
   applyTheme(not currentThemeIsDark)
 end)
 
-local function debounce(delay, fn)
-  local t = nil
-  return function(...)
-    local args = { ... }
-    local n = select("#", ...)
-    if t then
-      t:stop()
-    end
-    t = timer.doAfter(delay, function()
-      t = nil
-      fn(table.unpack(args, 1, n))
+local wakeSync = delayed.new(3.0, applySystemTheme)
+local themeSync = delayed.new(0.1, applySystemTheme)
+local wallpaperSyncOnScreens = delayed.new(2.0, syncWallpapers)
+local wallpaperSyncOnSpaces = delayed.new(0.35, syncWallpapers)
+
+_G.themeWatchers = {
+  caffeinate = caffeinate.watcher
+    .new(function(event)
+      if event == caffeinate.watcher.systemDidWake then
+        wakeSync:start()
+      end
     end)
-  end
-end
-
-activeTasks.caffeinateWatcher = caffeinate.watcher.new(function(event)
-  if event == caffeinate.watcher.systemDidWake then
-    if activeTasks.wakeTimer then
-      activeTasks.wakeTimer:stop()
-    end
-    activeTasks.wakeTimer = timer.doAfter(3.0, function()
-      activeTasks.wakeTimer = nil
-      applyTheme(isSystemDark())
+    :start(),
+  screen = screen.watcher
+    .new(function()
+      wallpaperSyncOnScreens:start()
     end)
-  end
-end)
-activeTasks.caffeinateWatcher:start()
+    :start(),
+  spaces = spaces.watcher
+    .new(function()
+      wallpaperSyncOnSpaces:start()
+    end)
+    :start(),
+  theme = distributednotifications
+    .new(function()
+      themeSync:start()
+    end, "AppleInterfaceThemeChangedNotification")
+    :start(),
+}
 
-activeTasks.screenWatcher = screen.watcher.new(debounce(2.0, syncWallpapers))
-activeTasks.screenWatcher:start()
-
-activeTasks.spaceWatcher = spaces.watcher.new(debounce(0.35, syncWallpapers))
-activeTasks.spaceWatcher:start()
-
-activeTasks.themeWatcher = distributednotifications.new(
-  debounce(0.1, function()
-    applyTheme(isSystemDark())
-  end),
-  "AppleInterfaceThemeChangedNotification"
-)
-activeTasks.themeWatcher:start()
-
-local oldShutdown = hs.shutdownCallback
-hs.shutdownCallback = function()
-  if oldShutdown then
-    pcall(oldShutdown)
-  end
-
-  for k, v in pairs(activeTasks) do
-    if type(k) == "userdata" then
-      pcall(k["terminate"], k)
-    end
-    if type(v) == "userdata" then
-      pcall(v["stop"], v)
-    end
-  end
-end
-
-_G.themeTasks = activeTasks
+hs.timer.doAfter(0, syncWallpapers)
