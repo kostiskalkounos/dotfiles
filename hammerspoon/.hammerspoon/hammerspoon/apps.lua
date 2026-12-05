@@ -1,14 +1,9 @@
-local application = require("hs.application")
-
-local function launchOrFocus(nameOrBundle)
-  if not (nameOrBundle:match("%.") and application.launchOrFocusByBundleID(nameOrBundle)) then
-    application.launchOrFocus(nameOrBundle)
-  end
-end
+local launchOrFocusByBundleID = require("hs.application").launchOrFocusByBundleID
 
 -- BundleID: osascript -e 'id of app "name"'
 local appBindings = {
   {
+    mods = {},
     apps = {
       a = "net.kovidgoyal.kitty",
       c = "com.apple.iCal",
@@ -30,20 +25,16 @@ local appBindings = {
     mods = { "cmd" },
     apps = {
       e = "com.mongodb.compass",
+      q = "com.jetbrains.intellij",
       w = "com.usebruno.app",
     },
   },
 }
 
-local function makeAppLauncher(target)
-  return function()
-    launchOrFocus(target)
-  end
-end
-
 for _, binding in ipairs(appBindings) do
-  local mods = binding.mods or {}
-  for key, target in pairs(binding.apps) do
-    Hyper:bind(mods, key, makeAppLauncher(target))
+  for key, bundleID in pairs(binding.apps) do
+    Hyper:bind(binding.mods, key, function()
+      launchOrFocusByBundleID(bundleID)
+    end)
   end
 end
