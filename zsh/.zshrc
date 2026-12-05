@@ -12,7 +12,6 @@ _set_dark_theme() {
   export FZF_DEFAULT_OPTS="$DARK_FZF_OPTS"
   export FZF_THEME=dark
   export KUBECOLOR_PRESET=dark
-  export NVIM_THEME=dark
   export BAT_THEME="Catppuccin Macchiato"
   export COMPLETION_HIGHLIGHT_COLOR="ma=1;48;2;54;58;79;38;2;255;255;255"
 }
@@ -21,9 +20,22 @@ _set_light_theme() {
   export FZF_DEFAULT_OPTS="$LIGHT_FZF_OPTS"
   export FZF_THEME=light
   export KUBECOLOR_PRESET=light
-  export NVIM_THEME=light
   export BAT_THEME="Catppuccin Latte"
   export COMPLETION_HIGHLIGHT_COLOR="ma=1;48;2;204;208;218;38;2;0;0;0"
+}
+
+TRAPUSR1() {
+  _set_dark_theme
+  if [[ -o interactive ]] && zle; then
+    zle -I && zle reset-prompt
+  fi
+}
+
+TRAPUSR2() {
+  _set_light_theme
+  if [[ -o interactive ]] && zle; then
+    zle -I && zle reset-prompt
+  fi
 }
 
 ZSH_CACHE_DIR="$HOME/.cache/zsh"
@@ -276,20 +288,6 @@ zstyle ':completion:*' use-cache yes
 zstyle ':completion:*:complete:(cd|pushd):*' tag-order 'local-directories named-directories'
 zstyle -e ':completion:*' list-colors 'reply=( "$COMPLETION_HIGHLIGHT_COLOR" ${(s.:.)LS_COLORS} )'
 zstyle -e ':completion:*' special-dirs '[[ $PREFIX = (../)#(..) ]] && reply=(..)'
-
-TRAPUSR1() {
-  _set_dark_theme
-  if [[ -o interactive ]] && zle; then
-    zle -I && zle reset-prompt
-  fi
-}
-
-TRAPUSR2() {
-  _set_light_theme
-  if [[ -o interactive ]] && zle; then
-    zle -I && zle reset-prompt
-  fi
-}
 
 j() {
   unset JAVA_HOME
