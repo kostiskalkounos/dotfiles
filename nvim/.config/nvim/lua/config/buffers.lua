@@ -1,71 +1,62 @@
 local M = {}
 
-M.close_buffer = function()
+local function is_file_buf(buf)
+  return vim.bo[buf].buflisted and vim.bo[buf].buftype == ""
+end
+
+local function display_name(buf)
+  local name = vim.api.nvim_buf_get_name(buf)
+  return name ~= "" and vim.fn.fnamemodify(name, ":~:.") or ("Buffer " .. buf)
+end
+
+local function warn_unsaved(buf)
+  vim.api.nvim_echo({ { "Unsaved changes in " .. display_name(buf), "WarningMsg" } }, true, {})
+end
+
+function M.close_buffer()
   local buf = vim.api.nvim_get_current_buf()
 
-  local wins = vim.fn.win_findbuf(buf)
-  if #wins > 1 then
+  if #vim.fn.win_findbuf(buf) > 1 then
     vim.api.nvim_win_close(0, false)
     return
   end
 
-  if vim.api.nvim_get_option_value("modified", { buf = buf }) then
-    local name = vim.api.nvim_buf_get_name(buf)
-    if name ~= "" then
-      name = vim.fn.fnamemodify(name, ":~:.")
-    end
-    vim.api.nvim_echo({
-      { "Unsaved changes in " .. (name ~= "" and name or "Buffer " .. buf), "WarningMsg" },
-    }, true, {})
+  if vim.bo[buf].modified then
+    warn_unsaved(buf)
     return
   end
 
-  if not vim.api.nvim_get_option_value("buflisted", { buf = buf }) or vim.api.nvim_get_option_value("buftype", { buf = buf }) ~= "" then
-    vim.api.nvim_command("q")
+  if not is_file_buf(buf) then
+    vim.cmd.quit()
     return
   end
 
-  local normal_buf_count = 0
-  for _, buf_id in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_get_option_value("buflisted", { buf = buf_id }) then
-      local buftype = vim.api.nvim_get_option_value("buftype", { buf = buf_id })
-      if buftype == "" then
-        normal_buf_count = normal_buf_count + 1
-        if normal_buf_count > 1 then
-          break
-        end
-      end
-    end
+  local others = vim.tbl_filter(function(b)
+    return b ~= buf and is_file_buf(b)
+  end, vim.api.nvim_list_bufs())
+  if #others == 0 then
+    vim.cmd.quit()
+    return
   end
 
-  if normal_buf_count <= 1 then
-    vim.api.nvim_command("q")
+  local alt = vim.fn.bufnr("#")
+  if alt > 0 and alt ~= buf and is_file_buf(alt) then
+    vim.api.nvim_win_set_buf(0, alt)
   else
-    vim.api.nvim_buf_delete(buf, { force = false })
+    vim.cmd.bprevious()
   end
+  vim.api.nvim_buf_delete(buf, {})
 end
 
-M.quit_all = function()
-  for _, buf_id in ipairs(vim.api.nvim_list_bufs()) do
-    if
-      vim.api.nvim_buf_is_loaded(buf_id)
-      and vim.api.nvim_get_option_value("modified", { buf = buf_id })
-      and vim.api.nvim_get_option_value("buftype", { buf = buf_id }) == ""
-    then
-      local current_buf = vim.api.nvim_get_current_buf()
-      if current_buf ~= buf_id then
-        vim.api.nvim_set_current_buf(buf_id)
-      end
-
-      local name = vim.api.nvim_buf_get_name(buf_id)
-      name = name ~= "" and vim.fn.fnamemodify(name, ":~:.") or ("Buffer " .. buf_id)
-
-      vim.api.nvim_echo({ { "Unsaved changes in " .. name, "WarningMsg" } }, true, {})
+function M.quit_all()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].modified and vim.bo[buf].buftype == "" then
+      vim.api.nvim_set_current_buf(buf)
+      warn_unsaved(buf)
       return
     end
   end
-
-  vim.api.nvim_command("qa")
+  vim.cmd.qall()
 end
 
 return M
