@@ -19,7 +19,6 @@ return {
         grug_far = true,
         mason = true,
         mini = true,
-        native_lsp = { enabled = true },
         neogit = true,
         nvimtree = true,
         render_markdown = true,
@@ -27,7 +26,7 @@ return {
       },
       compile = {
         enabled = true,
-        path = _G.stdpaths.cache .. "/catppuccin",
+        path = vim.fn.stdpath("cache") .. "/catppuccin",
       },
       flavour = "auto",
       background = { light = "latte", dark = "macchiato" },
@@ -86,6 +85,6 @@ return {
       },
     })
 
-    vim.api.nvim_command("colorscheme catppuccin")
+    vim.cmd.colorscheme("catppuccin")
   end,
 }

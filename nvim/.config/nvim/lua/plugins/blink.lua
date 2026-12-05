@@ -17,49 +17,33 @@ return {
         selection = { preselect = true, auto_insert = false },
         max_items = 10,
       },
-      menu = {
-        auto_show = true,
-        border = "rounded",
-      },
-      documentation = {
-        auto_show = true,
-        window = {
-          border = "rounded",
-        },
-      },
+      menu = { auto_show = true },
+      documentation = { auto_show = true },
     },
     cmdline = { enabled = false },
     sources = {
-      default = (function()
-        local comment_nodes = { comment = true, line_comment = true, block_comment = true }
-        local nvim_get_current_buf = vim.api.nvim_get_current_buf
-        local ts_highlighter_active = vim.treesitter.highlighter.active
-        local ts_get_node = vim.treesitter.get_node
-        local table_insert = table.insert
-        return function()
-          local sources = { "lsp", "lazydev", "buffer" }
-          local buf = nvim_get_current_buf()
-          local has_parser = ts_highlighter_active[buf] ~= nil
-
-          if has_parser then
-            local ok, node = pcall(ts_get_node)
-            if ok and node then
-              local node_type = node:type()
-              if not comment_nodes[node_type] then
-                table_insert(sources, "path")
-              end
-              if node_type ~= "string" then
-                table_insert(sources, "snippets")
-              end
-            end
-          else
-            table_insert(sources, "path")
-            table_insert(sources, "snippets")
-          end
-
-          return sources
+      default = function()
+        local active = vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()]
+        local ok, node = false, nil
+        if active then
+          ok, node = pcall(vim.treesitter.get_node)
         end
-      end)(),
+        if not ok or not node then
+          return { "lsp", "buffer", "path", "snippets" }
+        end
+        local type = node:type()
+        local sources = { "lsp", "buffer" }
+        if not type:find("comment", 1, true) then
+          sources[#sources + 1] = "path"
+        end
+        if not type:find("string", 1, true) then
+          sources[#sources + 1] = "snippets"
+        end
+        return sources
+      end,
+      per_filetype = {
+        lua = { inherit_defaults = true, "lazydev" },
+      },
       providers = {
         lazydev = {
           name = "LazyDev",
@@ -98,10 +82,4 @@ return {
       },
     },
   },
-  config = function(_, opts)
-    local blink = require("blink.cmp")
-    local lsp_config = vim.lsp.config
-    blink.setup(opts)
-    lsp_config("*", { capabilities = blink.get_lsp_capabilities(nil, true) })
-  end,
 }

@@ -1,56 +1,14 @@
-local bit = require("bit")
-local jdtls = require("jdtls")
-
 local fs = vim.fs
-local uv = vim.uv
-
-local bxor, lshift, tohex = bit.bxor, bit.lshift, bit.tohex
-
-local home = os.getenv("HOME") or ""
-local mason = home .. "/.local/share/nvim/mason"
-local root_dir = fs.root(0, { ".git", "mvnw", "gradlew" }) or uv.cwd()
+local data = vim.fn.stdpath("data")
+local mason = data .. "/mason"
+local root_dir = fs.root(0, { ".git", "mvnw", "gradlew" }) or vim.fn.getcwd()
 local project_name = fs.basename(root_dir)
+local workspace_dir = data .. "/jdtls/" .. project_name .. "-" .. vim.fn.sha256(root_dir):sub(1, 8)
 
-local function djb2(str)
-  local hash = 5381
-  for i = 1, #str do
-    hash = bxor(lshift(hash, 5) + hash, str:byte(i))
-  end
-  return tohex(hash)
-end
+local java = require("config.java")
+local bundles = java.bundles(mason)
 
-local workspace_hash = djb2(root_dir)
-local workspace_dir = home .. "/.local/share/nvim/jdtls/" .. project_name .. "-" .. workspace_hash
-
-if not _G._jdtls_bundles then
-  local bundles = {}
-  local debug_jar = mason .. "/share/java-debug-adapter/com.microsoft.java.debug.plugin.jar"
-  if uv.fs_stat(debug_jar) then
-    table.insert(bundles, debug_jar)
-  end
-
-  local exclude = {
-    ["com.microsoft.java.test.runner-jar-with-dependencies.jar"] = true,
-    ["jacocoagent.jar"] = true,
-  }
-
-  local test_dir = mason .. "/share/java-test"
-  if uv.fs_stat(test_dir) then
-    for name, type in fs.dir(test_dir) do
-      if (type == "file" or type == "link") and name:sub(-4) == ".jar" and not exclude[name] then
-        table.insert(bundles, test_dir .. "/" .. name)
-      end
-    end
-  end
-  table.sort(bundles)
-
-  local spring_boot = require("spring_boot")
-  vim.list_extend(bundles, spring_boot.java_extensions())
-
-  _G._jdtls_bundles = bundles
-end
-
-local bundles = _G._jdtls_bundles
+local jdtls = require("jdtls")
 local extendedClientCapabilities = jdtls.extendedClientCapabilities
 extendedClientCapabilities.resolveAdditionalTextEditsSupport = true
 
@@ -60,7 +18,6 @@ local config = {
     "-Declipse.application=org.eclipse.jdt.ls.core.id1",
     "-Dosgi.bundles.defaultStartLevel=4",
     "-Declipse.product=org.eclipse.jdt.ls.core.product",
-    "-Dlog.protocol=true",
     "-Dlog.level=WARNING",
     "-javaagent:" .. mason .. "/share/jdtls/lombok.jar",
     "-Xmx4g",
@@ -74,11 +31,12 @@ local config = {
     "-jar",
     mason .. "/share/jdtls/plugins/org.eclipse.equinox.launcher.jar",
     "-configuration",
-    mason .. "/packages/jdtls/config_mac",
+    mason .. "/packages/jdtls/config_mac_arm",
     "-data",
     workspace_dir,
   },
   root_dir = root_dir,
+  capabilities = require("blink.cmp").get_lsp_capabilities(),
   settings = {
     java = {
       autobuild = { enabled = false },
@@ -106,18 +64,18 @@ local config = {
       format = { enabled = true },
       saveActions = { organizeImports = false },
       signatureHelp = { enabled = true },
-    },
-    completion = {
-      maxResults = 20,
-      importOrder = { "java", "javax", "com", "org" },
-      favoriteStaticMembers = {
-        "org.hamcrest.MatcherAssert.assertThat",
-        "org.hamcrest.Matchers.*",
-        "org.hamcrest.CoreMatchers.*",
-        "org.junit.jupiter.api.Assertions.*",
-        "java.util.Objects.requireNonNull",
-        "java.util.Objects.requireNonNullElse",
-        "org.mockito.Mockito.*",
+      completion = {
+        maxResults = 20,
+        importOrder = { "java", "javax", "com", "org" },
+        favoriteStaticMembers = {
+          "org.hamcrest.MatcherAssert.assertThat",
+          "org.hamcrest.Matchers.*",
+          "org.hamcrest.CoreMatchers.*",
+          "org.junit.jupiter.api.Assertions.*",
+          "java.util.Objects.requireNonNull",
+          "java.util.Objects.requireNonNullElse",
+          "org.mockito.Mockito.*",
+        },
       },
       sources = { organizeImports = { starThreshold = 9999, staticStarThreshold = 9999 } },
       codeGeneration = {
@@ -125,10 +83,6 @@ local config = {
         useBlocks = true,
       },
     },
-  },
-  flags = {
-    allow_incremental_sync = true,
-    debounce_text_changes = 150,
   },
   init_options = {
     bundles = bundles,
@@ -144,17 +98,8 @@ local function jdtls_generate()
   require("jdtls.tests").generate()
 end
 
-_G._jdtls_dap_done = _G._jdtls_dap_done or {}
-
 config.on_attach = function(_, bufnr)
-  if not _G._jdtls_dap_done[workspace_dir] then
-    _G._jdtls_dap_done[workspace_dir] = true
-    jdtls.setup_dap({
-      hotcodereplace = "auto",
-      config_overrides = {},
-    })
-    require("jdtls.dap").setup_dap_main_class_configs()
-  end
+  java.setup_dap_once(workspace_dir)
 
   local set = vim.keymap.set
   local opts = { silent = true, buffer = bufnr }

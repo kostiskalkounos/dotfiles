@@ -1,33 +1,48 @@
 return {
-  { "almo7aya/openingh.nvim", event = "VeryLazy" },
-  { "MagicDuck/grug-far.nvim", event = "VeryLazy" },
-  { "stevearc/oil.nvim", event = "VeryLazy", opts = {} },
+  {
+    "almo7aya/openingh.nvim",
+    cmd = { "OpenInGHRepo", "OpenInGHFile", "OpenInGHFileLines" },
+  },
+  {
+    "MagicDuck/grug-far.nvim",
+    cmd = { "GrugFar", "GrugFarWithin" },
+  },
+  {
+    "sindrets/diffview.nvim",
+    cmd = {
+      "DiffviewOpen",
+      "DiffviewClose",
+      "DiffviewFileHistory",
+      "DiffviewFocusFiles",
+      "DiffviewToggleFiles",
+      "DiffviewRefresh",
+      "DiffviewLog",
+    },
+  },
+  {
+    "stevearc/oil.nvim",
+    event = "VeryLazy",
+    opts = {},
+  },
   {
     "MeanderingProgrammer/render-markdown.nvim",
-    event = "VeryLazy",
-    dependencies = { "nvim-treesitter/nvim-treesitter", "nvim-mini/mini.icons" },
-    config = function()
-      require("render-markdown").setup({
-        file_types = { "markdown" },
-        code = {
-          sign = false,
-          width = "block",
-          right_pad = 4,
-          position = "right",
-        },
-        heading = {
-          -- width = "block",
-          sign = false,
-        },
-      })
-    end,
+    ft = "markdown",
+    dependencies = "nvim-mini/mini.icons",
+    opts = {
+      file_types = { "markdown" },
+      code = {
+        sign = false,
+        width = "block",
+        right_pad = 4,
+        position = "right",
+      },
+      heading = { sign = false },
+    },
   },
   {
     "NeogitOrg/neogit",
-    event = "VeryLazy",
-    dependencies = {
-      "sindrets/diffview.nvim",
-    },
+    cmd = "Neogit",
+    dependencies = "sindrets/diffview.nvim",
     opts = {
       kind = "split",
       signs = {
@@ -51,15 +66,16 @@ return {
   },
   {
     "nvim-mini/mini.pairs",
-    event = "VeryLazy",
+    event = "InsertEnter",
     opts = {},
   },
   {
     "nvim-tree/nvim-tree.lua",
-    event = "VeryLazy",
+    cmd = { "NvimTreeOpen", "NvimTreeToggle", "NvimTreeFindFile" },
     dependencies = "nvim-mini/mini.icons",
     opts = {
       actions = { open_file = { resize_window = false } },
+      hijack_directories = { enable = false },
       update_focused_file = { enable = true, update_cwd = false },
       filters = { custom = { "^.git$", "^.npm$", "^.cache$", "^.venv$", "node_modules" } },
       view = {
@@ -69,8 +85,5 @@ return {
         },
       },
     },
-    config = function(_, o)
-      require("nvim-tree").setup(o)
-    end,
   },
 }
