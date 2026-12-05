@@ -1,3 +1,7 @@
+if not vim.env.XDG_RUNTIME_DIR then
+  vim.env.XDG_RUNTIME_DIR = vim.fn.fnamemodify(vim.fn.stdpath("run"), ":h")
+end
+
 if vim.loader then
   vim.loader.enable()
 end

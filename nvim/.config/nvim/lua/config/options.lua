@@ -5,7 +5,6 @@ o.autoindent = true
 o.backup = false
 o.belloff = "all"
 o.breakindent = true
-o.cindent = true
 o.cursorline = true
 o.expandtab = true
 o.ff = "unix"
@@ -35,7 +34,6 @@ o.sidescroll = 0
 o.sidescrolloff = 0
 o.signcolumn = "yes"
 o.smartcase = true
-o.smartindent = true
 o.smarttab = true
 o.softtabstop = 2
 o.spellcapcheck = ""
@@ -72,10 +70,6 @@ g.loaded_perl_provider = 0
 g.loaded_python3_provider = 0
 g.loaded_python_provider = 0
 g.loaded_ruby_provider = 0
-
-g.undotree_HighlightChangedText = 0
-g.undotree_SetFocusWhenToggle = 1
-g.undotree_WindowLayout = 2
 
 local nvim_theme = os.getenv("NVIM_THEME")
 if nvim_theme == "dark" or nvim_theme == "light" then

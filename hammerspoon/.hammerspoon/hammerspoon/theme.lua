@@ -112,7 +112,7 @@ pgrep -qx tmux && {
 } >/dev/null 2>&1 < /dev/null
 ]=]
 
--- Never read: holds the running task so it isn't garbage collected mid-run.
+---@diagnostic disable-next-line: unused-local
 local currentTask = nil
 
 local function applyTheme(isDark)
@@ -142,7 +142,7 @@ local function applyTheme(isDark)
     THEME = cfg.name,
   })
 
-  -- Never read: holds the running task so it isn't garbage collected mid-run.
+  ---@diagnostic disable-next-line: unused-local
   currentTask = task.new("/bin/zsh", nil, { "-c", cmd }):start()
 end
 

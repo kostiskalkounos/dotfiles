@@ -1,2 +1,2 @@
 local set = vim.keymap.set
-set("n", "<leader><Tab>", "<cmd>ClangdSwitchSourceHeader<cr>", { buffer = true })
+set("n", "<leader><Tab>", "<cmd>LspClangdSwitchSourceHeader<cr>", { buffer = true })

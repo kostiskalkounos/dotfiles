@@ -516,10 +516,12 @@ nvim_create_autocmd("User", {
   group = augroup,
   pattern = "VeryLazy",
   callback = function()
-    for bufnr, c in pairs(cache) do
-      update_icon_cache(bufnr, c, false, true)
-    end
-    redrawstatus()
+    vim.schedule(function()
+      for bufnr, c in pairs(cache) do
+        update_icon_cache(bufnr, c, false, true)
+      end
+      redrawstatus()
+    end)
   end,
 })
 

@@ -1,10 +1,22 @@
 return {
-  { "almo7aya/openingh.nvim", event = "VeryLazy" },
-  { "MagicDuck/grug-far.nvim", event = "VeryLazy" },
+  { "almo7aya/openingh.nvim", cmd = { "OpenInGHRepo", "OpenInGHFile", "OpenInGHFileLines" } },
+  { "MagicDuck/grug-far.nvim", cmd = { "GrugFar", "GrugFarWithin" } },
+  {
+    "sindrets/diffview.nvim",
+    cmd = {
+      "DiffviewOpen",
+      "DiffviewClose",
+      "DiffviewFileHistory",
+      "DiffviewFocusFiles",
+      "DiffviewToggleFiles",
+      "DiffviewRefresh",
+      "DiffviewLog",
+    },
+  },
   { "stevearc/oil.nvim", event = "VeryLazy", opts = {} },
   {
     "MeanderingProgrammer/render-markdown.nvim",
-    event = "VeryLazy",
+    ft = "markdown",
     dependencies = { "nvim-treesitter/nvim-treesitter", "nvim-mini/mini.icons" },
     config = function()
       require("render-markdown").setup({
@@ -24,7 +36,7 @@ return {
   },
   {
     "NeogitOrg/neogit",
-    event = "VeryLazy",
+    cmd = "Neogit",
     dependencies = {
       "sindrets/diffview.nvim",
     },
@@ -51,7 +63,7 @@ return {
   },
   {
     "nvim-mini/mini.pairs",
-    event = "VeryLazy",
+    event = "InsertEnter",
     opts = {},
   },
   {

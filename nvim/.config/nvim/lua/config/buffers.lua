@@ -20,7 +20,10 @@ M.close_buffer = function()
     return
   end
 
-  if not vim.api.nvim_get_option_value("buflisted", { buf = buf }) or vim.api.nvim_get_option_value("buftype", { buf = buf }) ~= "" then
+  if
+    not vim.api.nvim_get_option_value("buflisted", { buf = buf })
+    or vim.api.nvim_get_option_value("buftype", { buf = buf }) ~= ""
+  then
     vim.api.nvim_command("q")
     return
   end
@@ -40,9 +43,16 @@ M.close_buffer = function()
 
   if normal_buf_count <= 1 then
     vim.api.nvim_command("q")
-  else
-    vim.api.nvim_buf_delete(buf, { force = false })
+    return
   end
+
+  local alt = vim.fn.bufnr("#")
+  if alt > 0 and alt ~= buf and vim.bo[alt].buflisted and vim.bo[alt].buftype == "" then
+    vim.api.nvim_win_set_buf(0, alt)
+  else
+    vim.api.nvim_command("bprevious")
+  end
+  vim.api.nvim_buf_delete(buf, { force = false })
 end
 
 M.quit_all = function()
