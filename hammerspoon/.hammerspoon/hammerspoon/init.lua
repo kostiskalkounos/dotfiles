@@ -2,14 +2,11 @@ local hotkey = require("hs.hotkey")
 
 Hyper = hotkey.modal.new()
 
-local function pressed()
+hotkey.bind({}, "F18", function()
   Hyper:enter()
-end
-local function released()
+end, function()
   Hyper:exit()
-end
-
-hotkey.bind({}, "F18", pressed, released)
+end)
 
 require("hammerspoon.apps")
 require("hammerspoon.theme")
