@@ -82,61 +82,6 @@ end
 
 nvim_create_user_command("Fterm", fterm_toggle, {})
 
-local rpc_socket_path = nil
-
-local function setup_rpc_socket()
-  local pid = uv.os_getpid()
-  local socket_dir = _G.stdpaths.cache .. "/sockets"
-  fn.mkdir(socket_dir, "p")
-
-  rpc_socket_path = socket_dir .. "/nvim-" .. pid .. ".sock"
-  if uv.fs_stat(rpc_socket_path) then
-    pcall(os.remove, rpc_socket_path)
-  end
-  pcall(fn.serverstart, rpc_socket_path)
-
-  vim.defer_fn(function()
-    local req = uv.fs_scandir(socket_dir)
-    if req then
-      while true do
-        local name, _ = uv.fs_scandir_next(req)
-        if not name then
-          break
-        end
-        local socket_pid = name:match("nvim%-(%d+)%.sock$")
-        if socket_pid then
-          socket_pid = tonumber(socket_pid)
-          if socket_pid then
-            local success, _, err_name = uv.kill(socket_pid, 0)
-            local is_running = (success == 0 or err_name == "EPERM")
-            if not is_running then
-              pcall(os.remove, socket_dir .. "/" .. name)
-            end
-          end
-        end
-      end
-    end
-  end, 2000)
-end
-
-local rpc_group = nvim_create_augroup("PredictableRpcSocket", { clear = true })
-nvim_create_autocmd("VimEnter", {
-  group = rpc_group,
-  desc = "Start RPC server on predictable socket for theme hot-reloads",
-  callback = setup_rpc_socket,
-})
-
-nvim_create_autocmd("VimLeavePre", {
-  group = rpc_group,
-  desc = "Stop RPC server and clean up socket on exit",
-  callback = function()
-    if rpc_socket_path and uv.fs_stat(rpc_socket_path) then
-      pcall(fn.serverstop, rpc_socket_path)
-      pcall(os.remove, rpc_socket_path)
-    end
-  end,
-})
-
 local cached_vars = nil
 local update_fzf_opts
 

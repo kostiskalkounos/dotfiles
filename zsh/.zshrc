@@ -12,7 +12,6 @@ _set_dark_theme() {
   export FZF_DEFAULT_OPTS="$DARK_FZF_OPTS"
   export FZF_THEME=dark
   export KUBECOLOR_PRESET=dark
-  export NVIM_THEME=dark
   export BAT_THEME="Catppuccin Macchiato"
   export COMPLETION_HIGHLIGHT_COLOR="ma=1;48;2;54;58;79;38;2;255;255;255"
 }
@@ -21,7 +20,6 @@ _set_light_theme() {
   export FZF_DEFAULT_OPTS="$LIGHT_FZF_OPTS"
   export FZF_THEME=light
   export KUBECOLOR_PRESET=light
-  export NVIM_THEME=light
   export BAT_THEME="Catppuccin Latte"
   export COMPLETION_HIGHLIGHT_COLOR="ma=1;48;2;204;208;218;38;2;0;0;0"
 }

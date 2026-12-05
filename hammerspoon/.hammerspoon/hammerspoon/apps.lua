@@ -1,4 +1,7 @@
-local launchOrFocusByBundleID = require("hs.application").launchOrFocusByBundleID
+local application = require("hs.application")
+
+local applicationsForBundleID = application.applicationsForBundleID
+local launchOrFocusByBundleID = application.launchOrFocusByBundleID
 
 -- BundleID: osascript -e 'id of app "name"'
 local appBindings = {
@@ -11,12 +14,12 @@ local appBindings = {
       e = "com.apple.mail",
       f = "com.apple.finder",
       g = "com.apple.systempreferences",
-      q = "org.whispersystems.signal-desktop",
+      q = "com.google.GeminiMacOS",
       r = "com.apple.Notes",
       s = "com.apple.Safari",
       t = "com.apple.calculator",
       v = "com.apple.reminders",
-      w = "net.whatsapp.WhatsApp",
+      w = "com.symphony.electron-desktop",
       x = "com.apple.AppStore",
       z = "com.apple.ActivityMonitor",
     },
@@ -31,10 +34,19 @@ local appBindings = {
   },
 }
 
+local function focusApp(bundleID)
+  local app = applicationsForBundleID(bundleID)[1]
+  if app and not app:isHidden() and app:mainWindow() then
+    app:activate()
+  else
+    launchOrFocusByBundleID(bundleID)
+  end
+end
+
 for _, binding in ipairs(appBindings) do
   for key, bundleID in pairs(binding.apps) do
     Hyper:bind(binding.mods, key, function()
-      launchOrFocusByBundleID(bundleID)
+      focusApp(bundleID)
     end)
   end
 end
