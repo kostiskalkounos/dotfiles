@@ -1,7 +1,18 @@
 return {
   "ibhagwan/fzf-lua",
-  event = "VeryLazy",
+  cmd = "FzfLua",
   dependencies = "nvim-mini/mini.icons",
+  init = function()
+    local builtin_select = vim.ui.select
+    local function stub(...)
+      require("fzf-lua")
+      if vim.ui.select == stub then
+        vim.ui.select = builtin_select
+      end
+      return vim.ui.select(...)
+    end
+    vim.ui.select = stub
+  end,
   config = function()
     local f = require("fzf-lua")
     local cache = _G.stdpaths.cache

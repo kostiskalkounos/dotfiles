@@ -37,8 +37,8 @@ return {
         local ts_get_node = vim.treesitter.get_node
         local table_insert = table.insert
         return function()
-          local sources = { "lsp", "lazydev", "buffer" }
           local buf = nvim_get_current_buf()
+          local sources = vim.bo[buf].filetype == "lua" and { "lsp", "lazydev", "buffer" } or { "lsp", "buffer" }
           local has_parser = ts_highlighter_active[buf] ~= nil
 
           if has_parser then
@@ -48,7 +48,7 @@ return {
               if not comment_nodes[node_type] then
                 table_insert(sources, "path")
               end
-              if node_type ~= "string" then
+              if not node_type:find("string", 1, true) then
                 table_insert(sources, "snippets")
               end
             end

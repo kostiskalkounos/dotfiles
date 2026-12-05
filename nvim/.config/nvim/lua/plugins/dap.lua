@@ -1,7 +1,19 @@
 return {
   {
     "mfussenegger/nvim-dap",
-    event = "VeryLazy",
+    keys = {
+      "<F1>",
+      "<F2>",
+      "<F3>",
+      "<F4>",
+      "<F5>",
+      "<F6>",
+      "<F7>",
+      "<F8>",
+      "<F12>",
+      { "<leader>:", mode = { "n", "x" } },
+      { '<leader>"', mode = { "n", "x" } },
+    },
     dependencies = {
       "nvim-neotest/nvim-nio",
       "rcarriga/nvim-dap-ui",
@@ -183,14 +195,14 @@ return {
         set("n", key, func, default)
       end
 
-      set({ "n", "v" }, "<leader>:", function()
+      set({ "n", "x" }, "<leader>:", function()
         dapui.eval(nil, { enter = true })
         schedule(function()
           api.nvim_feedkeys(api.nvim_replace_termcodes("<Esc>", true, false, true), "n", false)
         end)
       end, default)
 
-      set({ "n", "v" }, '<leader>"', function()
+      set({ "n", "x" }, '<leader>"', function()
         dapui.elements.watches.add()
       end, default)
 

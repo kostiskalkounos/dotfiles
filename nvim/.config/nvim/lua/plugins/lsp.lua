@@ -1,14 +1,28 @@
 return {
   { "JavaHello/spring-boot.nvim", opts = {} },
-  { "hedyhli/outline.nvim", event = "VeryLazy", opts = {} },
-  { "j-hui/fidget.nvim", event = "VeryLazy", opts = {} },
+  { "hedyhli/outline.nvim", cmd = { "Outline", "OutlineOpen" }, opts = {} },
+  { "j-hui/fidget.nvim", event = "LspAttach", opts = {} },
   { "lewis6991/gitsigns.nvim", event = "VeryLazy", opts = {} },
-  { "mfussenegger/nvim-jdtls", event = "VeryLazy" },
-  { "towolf/vim-helm", event = "VeryLazy" },
-  { "windwp/nvim-ts-autotag", event = "VeryLazy", opts = {} },
+  { "mfussenegger/nvim-jdtls" },
+  { "towolf/vim-helm", lazy = false },
+  {
+    "windwp/nvim-ts-autotag",
+    ft = {
+      "html",
+      "xml",
+      "javascript",
+      "javascriptreact",
+      "typescript",
+      "typescriptreact",
+      "vue",
+      "svelte",
+      "markdown",
+    },
+    opts = {},
+  },
   {
     "folke/lazydev.nvim",
-    event = "VeryLazy",
+    ft = "lua",
     opts = {
       library = {
         { path = "${3rd}/luv/library", words = { "vim%.uv" } },
@@ -17,7 +31,8 @@ return {
   },
   {
     "stevearc/conform.nvim",
-    event = "VeryLazy",
+    event = "BufWritePre",
+    cmd = "ConformInfo",
     config = function()
       local biome = { "biome" }
       local g = vim.g
@@ -27,8 +42,6 @@ return {
           lua = { "stylua" },
           python = { "ruff_organize_imports", "ruff_format" },
           css = biome,
-          html = biome,
-          yaml = biome,
           json = biome,
           jsonc = biome,
           javascript = biome,
@@ -50,6 +63,7 @@ return {
     dependencies = {
       "mason-org/mason.nvim",
       "mason-org/mason-lspconfig.nvim",
+      "saghen/blink.cmp",
     },
     config = function()
       require("config.handlers").setup()

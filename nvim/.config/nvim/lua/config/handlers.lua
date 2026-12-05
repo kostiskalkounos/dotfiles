@@ -12,7 +12,7 @@ local nvim_create_autocmd = api.nvim_create_autocmd
 local set = keymap.set
 
 local diag_cfg = {
-  float = { focusable = true, style = "minimal", border = "rounded", source = true },
+  float = { focusable = true, style = "minimal", source = true },
   signs = {
     text = {
       [diag.severity.ERROR] = "",
@@ -26,7 +26,6 @@ local diag_cfg = {
 
 local function get_dims(width_ratio, height_ratio)
   return {
-    border = "rounded",
     max_width = floor(o.columns * width_ratio),
     max_height = floor(o.lines * height_ratio),
   }
@@ -46,11 +45,6 @@ local SEV_WARN = diag.severity.WARN
 local function on_lsp_attach(ev)
   local buf = ev.buf
   local opt = { buffer = buf, silent = true }
-
-  local client = vim.lsp.get_client_by_id(ev.data.client_id)
-  if client and client:supports_method("textDocument/documentColor") then
-    vim.lsp.document_color.enable(true, { bufnr = buf })
-  end
 
   set("n", "K", hover, opt)
   set("n", "gs", signature_help, opt)
@@ -84,22 +78,52 @@ local function on_lsp_attach(ev)
   set("n", "<leader>y", diag.setloclist, opt)
   set("n", "<leader>o", diag.open_float, opt)
 
-  set("n", "<M-cr>", function() require("fzf-lua").lsp_code_actions() end, opt)
-  set("n", "gD", function() require("fzf-lua").lsp_declarations() end, opt)
-  set("n", "gd", function() require("fzf-lua").lsp_definitions() end, opt)
-  set("n", "gh", function() require("fzf-lua").lsp_typedefs() end, opt)
-  set("n", "gi", function() require("fzf-lua").lsp_implementations() end, opt)
-  set("n", "gr", function() require("fzf-lua").lsp_references() end, opt)
+  set("n", "<M-cr>", function()
+    require("fzf-lua").lsp_code_actions()
+  end, opt)
+  set("n", "gD", function()
+    require("fzf-lua").lsp_declarations()
+  end, opt)
+  set("n", "gd", function()
+    require("fzf-lua").lsp_definitions()
+  end, opt)
+  set("n", "gh", function()
+    require("fzf-lua").lsp_typedefs()
+  end, opt)
+  set("n", "gi", function()
+    require("fzf-lua").lsp_implementations()
+  end, opt)
+  set("n", "gr", function()
+    require("fzf-lua").lsp_references()
+  end, opt)
 
-  set("n", "<leader>I", function() require("fzf-lua").lsp_incoming_calls() end, opt)
-  set("n", "<leader>M", function() require("fzf-lua").diagnostics_workspace() end, opt)
-  set("n", "<leader>O", function() require("fzf-lua").lsp_outgoing_calls() end, opt)
-  set("n", "<leader>T", function() require("fzf-lua").lsp_document_symbols() end, opt)
-  set("n", "<leader>U", function() require("fzf-lua").lsp_type_super() end, opt)
-  set("n", "<leader>g", function() require("fzf-lua").lsp_code_actions() end, opt)
-  set("n", "<leader>m", function() require("fzf-lua").diagnostics_document() end, opt)
-  set("n", "<leader>t", function() require("fzf-lua").lsp_live_workspace_symbols() end, opt)
-  set("n", "<leader>u", function() require("fzf-lua").lsp_type_sub() end, opt)
+  set("n", "<leader>I", function()
+    require("fzf-lua").lsp_incoming_calls()
+  end, opt)
+  set("n", "<leader>M", function()
+    require("fzf-lua").diagnostics_workspace()
+  end, opt)
+  set("n", "<leader>O", function()
+    require("fzf-lua").lsp_outgoing_calls()
+  end, opt)
+  set("n", "<leader>T", function()
+    require("fzf-lua").lsp_document_symbols()
+  end, opt)
+  set("n", "<leader>U", function()
+    require("fzf-lua").lsp_type_super()
+  end, opt)
+  set("n", "<leader>g", function()
+    require("fzf-lua").lsp_code_actions()
+  end, opt)
+  set("n", "<leader>m", function()
+    require("fzf-lua").diagnostics_document()
+  end, opt)
+  set("n", "<leader>t", function()
+    require("fzf-lua").lsp_live_workspace_symbols()
+  end, opt)
+  set("n", "<leader>u", function()
+    require("fzf-lua").lsp_type_sub()
+  end, opt)
 end
 
 function M.setup()

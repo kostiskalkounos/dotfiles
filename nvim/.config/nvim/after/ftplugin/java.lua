@@ -7,7 +7,9 @@ local uv = vim.uv
 local bxor, lshift, tohex = bit.bxor, bit.lshift, bit.tohex
 
 local home = os.getenv("HOME") or ""
-local mason = home .. "/.local/share/nvim/mason"
+local data = vim.fn.stdpath("data")
+local mason = data .. "/mason"
+local jdtls_config = uv.os_uname().machine == "arm64" and "config_mac_arm" or "config_mac"
 local root_dir = fs.root(0, { ".git", "mvnw", "gradlew" }) or uv.cwd()
 local project_name = fs.basename(root_dir)
 
@@ -20,7 +22,7 @@ local function djb2(str)
 end
 
 local workspace_hash = djb2(root_dir)
-local workspace_dir = home .. "/.local/share/nvim/jdtls/" .. project_name .. "-" .. workspace_hash
+local workspace_dir = data .. "/jdtls/" .. project_name .. "-" .. workspace_hash
 
 if not _G._jdtls_bundles then
   local bundles = {}
@@ -44,6 +46,7 @@ if not _G._jdtls_bundles then
   end
   table.sort(bundles)
 
+  vim.env.MASON = vim.env.MASON or mason
   local spring_boot = require("spring_boot")
   vim.list_extend(bundles, spring_boot.java_extensions())
 
@@ -60,7 +63,6 @@ local config = {
     "-Declipse.application=org.eclipse.jdt.ls.core.id1",
     "-Dosgi.bundles.defaultStartLevel=4",
     "-Declipse.product=org.eclipse.jdt.ls.core.product",
-    "-Dlog.protocol=true",
     "-Dlog.level=WARNING",
     "-javaagent:" .. mason .. "/share/jdtls/lombok.jar",
     "-Xmx4g",
@@ -74,11 +76,12 @@ local config = {
     "-jar",
     mason .. "/share/jdtls/plugins/org.eclipse.equinox.launcher.jar",
     "-configuration",
-    mason .. "/packages/jdtls/config_mac",
+    mason .. "/packages/jdtls/" .. jdtls_config,
     "-data",
     workspace_dir,
   },
   root_dir = root_dir,
+  capabilities = require("blink.cmp").get_lsp_capabilities(),
   settings = {
     java = {
       autobuild = { enabled = false },
@@ -106,18 +109,18 @@ local config = {
       format = { enabled = true },
       saveActions = { organizeImports = false },
       signatureHelp = { enabled = true },
-    },
-    completion = {
-      maxResults = 20,
-      importOrder = { "java", "javax", "com", "org" },
-      favoriteStaticMembers = {
-        "org.hamcrest.MatcherAssert.assertThat",
-        "org.hamcrest.Matchers.*",
-        "org.hamcrest.CoreMatchers.*",
-        "org.junit.jupiter.api.Assertions.*",
-        "java.util.Objects.requireNonNull",
-        "java.util.Objects.requireNonNullElse",
-        "org.mockito.Mockito.*",
+      completion = {
+        maxResults = 20,
+        importOrder = { "java", "javax", "com", "org" },
+        favoriteStaticMembers = {
+          "org.hamcrest.MatcherAssert.assertThat",
+          "org.hamcrest.Matchers.*",
+          "org.hamcrest.CoreMatchers.*",
+          "org.junit.jupiter.api.Assertions.*",
+          "java.util.Objects.requireNonNull",
+          "java.util.Objects.requireNonNullElse",
+          "org.mockito.Mockito.*",
+        },
       },
       sources = { organizeImports = { starThreshold = 9999, staticStarThreshold = 9999 } },
       codeGeneration = {
@@ -125,10 +128,6 @@ local config = {
         useBlocks = true,
       },
     },
-  },
-  flags = {
-    allow_incremental_sync = true,
-    debounce_text_changes = 150,
   },
   init_options = {
     bundles = bundles,

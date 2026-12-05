@@ -1,6 +1,6 @@
 return {
   "nvim-treesitter/nvim-treesitter",
-  event = "UIEnter",
+  lazy = false,
   build = ":TSUpdate",
   config = function()
     local ts = require("nvim-treesitter")
@@ -57,22 +57,19 @@ return {
       return false
     end
 
-    local function should_enable(buf)
-      if not nvim_buf_is_valid(buf) or not nvim_buf_is_loaded(buf) then
-        return false
-      end
-      if nvim_get_option_value("buftype", { buf = buf }) ~= "" then
-        return false
-      end
+    local function too_large(buf)
       local line_count = nvim_buf_line_count(buf)
-      if line_count > LINE_LIMIT or nvim_buf_get_offset(buf, line_count) > SIZE_LIMIT then
-        return false
-      end
-      return true
+      return line_count > LINE_LIMIT or nvim_buf_get_offset(buf, line_count) > SIZE_LIMIT
     end
 
     local function try_start_highlight(buf)
-      if not should_enable(buf) then
+      if not nvim_buf_is_valid(buf) or not nvim_buf_is_loaded(buf) then
+        return
+      end
+      if nvim_get_option_value("buftype", { buf = buf }) ~= "" then
+        return
+      end
+      if too_large(buf) then
         pcall(ts_stop, buf)
         return
       end
