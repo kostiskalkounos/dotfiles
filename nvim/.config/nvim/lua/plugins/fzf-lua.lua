@@ -15,11 +15,9 @@ return {
   end,
   config = function()
     local f = require("fzf-lua")
-    local cache = _G.stdpaths.cache
+    local cache = vim.fn.stdpath("cache")
 
-    if _G.update_fzf_opts then
-      _G.update_fzf_opts()
-    end
+    require("config.fzf_theme").update()
 
     f.setup({
       fzf_opts = {

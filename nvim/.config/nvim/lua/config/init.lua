@@ -1,5 +1,6 @@
 require("config.options")
 require("config.keys")
 require("config.autocmds")
+require("config.handlers").setup()
 require("config.statusline")
 require("config.lazy")

@@ -1,111 +1,96 @@
 local M = {}
 
-local api = vim.api
-local diag = vim.diagnostic
-local lsp_buf = vim.lsp.buf
-local o = vim.o
-local keymap = vim.keymap
+local function fzf(picker)
+  return function()
+    require("fzf-lua")[picker]()
+  end
+end
 
-local floor = math.floor
-local nvim_create_augroup = api.nvim_create_augroup
-local nvim_create_autocmd = api.nvim_create_autocmd
-local set = keymap.set
+local function float_dims(w, h)
+  return { max_width = math.floor(vim.o.columns * w), max_height = math.floor(vim.o.lines * h) }
+end
 
-local diag_cfg = {
-  float = { focusable = true, style = "minimal", source = true },
-  signs = {
-    text = {
-      [diag.severity.ERROR] = "",
-      [diag.severity.WARN] = "",
-      [diag.severity.INFO] = "",
-      [diag.severity.HINT] = "󰌶",
+local function configure_diagnostics()
+  local diag = vim.diagnostic
+  local sev = diag.severity
+  diag.config({
+    float = { focusable = true, style = "minimal", source = true },
+    signs = {
+      text = {
+        [sev.ERROR] = "",
+        [sev.WARN] = "",
+        [sev.INFO] = "",
+        [sev.HINT] = "󰌶",
+      },
     },
-  },
-  severity_sort = true,
-}
-
-local function get_dims(width_ratio, height_ratio)
-  return {
-    max_width = floor(o.columns * width_ratio),
-    max_height = floor(o.lines * height_ratio),
-  }
+    severity_sort = true,
+    jump = {
+      on_jump = function(_, bufnr)
+        diag.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
+      end,
+    },
+  })
 end
 
-local function hover()
-  lsp_buf.hover(get_dims(0.7, 0.7))
-end
+local function on_attach(ev)
+  local diag, lsp_buf = vim.diagnostic, vim.lsp.buf
+  local function map(lhs, rhs)
+    vim.keymap.set("n", lhs, rhs, { buffer = ev.buf, silent = true })
+  end
+  local function jump(count, severity)
+    return function()
+      diag.jump({ count = count, severity = severity })
+    end
+  end
 
-local function signature_help()
-  lsp_buf.signature_help(get_dims(0.4, 0.5))
-end
+  map("K", function()
+    lsp_buf.hover(float_dims(0.7, 0.7))
+  end)
+  map("gs", function()
+    lsp_buf.signature_help(float_dims(0.4, 0.5))
+  end)
+  map("<leader>r", lsp_buf.rename)
 
-local SEV_ERR = diag.severity.ERROR
-local SEV_WARN = diag.severity.WARN
+  map("[e", jump(-1, diag.severity.ERROR))
+  map("]e", jump(1, diag.severity.ERROR))
+  map("[w", jump(-1, diag.severity.WARN))
+  map("]w", jump(1, diag.severity.WARN))
+  map("<leader>Y", diag.setqflist)
+  map("<leader>y", diag.setloclist)
+  map("<leader>o", diag.open_float)
 
-local function on_lsp_attach(ev)
-  local buf = ev.buf
-  local opt = { buffer = buf, silent = true }
-
-  set("n", "K", hover, opt)
-  set("n", "gs", signature_help, opt)
-  set("n", "<leader>r", lsp_buf.rename, opt)
-
-  set("n", "[d", function()
-    diag.jump({ count = -1, float = true })
-  end, opt)
-
-  set("n", "]d", function()
-    diag.jump({ count = 1, float = true })
-  end, opt)
-
-  set("n", "[e", function()
-    diag.jump({ count = -1, severity = SEV_ERR, float = true })
-  end, opt)
-
-  set("n", "]e", function()
-    diag.jump({ count = 1, severity = SEV_ERR, float = true })
-  end, opt)
-
-  set("n", "[w", function()
-    diag.jump({ count = -1, severity = SEV_WARN, float = true })
-  end, opt)
-
-  set("n", "]w", function()
-    diag.jump({ count = 1, severity = SEV_WARN, float = true })
-  end, opt)
-
-  set("n", "<leader>Y", diag.setqflist, opt)
-  set("n", "<leader>y", diag.setloclist, opt)
-  set("n", "<leader>o", diag.open_float, opt)
-
-  set("n", "<M-cr>", function() require("fzf-lua").lsp_code_actions() end, opt)
-  set("n", "gD", function() require("fzf-lua").lsp_declarations() end, opt)
-  set("n", "gd", function() require("fzf-lua").lsp_definitions() end, opt)
-  set("n", "gh", function() require("fzf-lua").lsp_typedefs() end, opt)
-  set("n", "gi", function() require("fzf-lua").lsp_implementations() end, opt)
-  set("n", "gr", function() require("fzf-lua").lsp_references() end, opt)
-
-  set("n", "<leader>I", function() require("fzf-lua").lsp_incoming_calls() end, opt)
-  set("n", "<leader>M", function() require("fzf-lua").diagnostics_workspace() end, opt)
-  set("n", "<leader>O", function() require("fzf-lua").lsp_outgoing_calls() end, opt)
-  set("n", "<leader>T", function() require("fzf-lua").lsp_document_symbols() end, opt)
-  set("n", "<leader>U", function() require("fzf-lua").lsp_type_super() end, opt)
-  set("n", "<leader>g", function() require("fzf-lua").lsp_code_actions() end, opt)
-  set("n", "<leader>m", function() require("fzf-lua").diagnostics_document() end, opt)
-  set("n", "<leader>t", function() require("fzf-lua").lsp_live_workspace_symbols() end, opt)
-  set("n", "<leader>u", function() require("fzf-lua").lsp_type_sub() end, opt)
+  map("<M-cr>", fzf("lsp_code_actions"))
+  map("<leader>g", fzf("lsp_code_actions"))
+  map("gD", fzf("lsp_declarations"))
+  map("gd", fzf("lsp_definitions"))
+  map("gh", fzf("lsp_typedefs"))
+  map("gi", fzf("lsp_implementations"))
+  map("gr", fzf("lsp_references"))
+  map("<leader>I", fzf("lsp_incoming_calls"))
+  map("<leader>O", fzf("lsp_outgoing_calls"))
+  map("<leader>M", fzf("diagnostics_workspace"))
+  map("<leader>m", fzf("diagnostics_document"))
+  map("<leader>T", fzf("lsp_document_symbols"))
+  map("<leader>t", fzf("lsp_live_workspace_symbols"))
+  map("<leader>U", fzf("lsp_type_super"))
+  map("<leader>u", fzf("lsp_type_sub"))
 end
 
 function M.setup()
-  diag.config(diag_cfg)
-  local default_maps = { "gra", "gri", "grn", "grr", "grt", "grx" }
-  for _, map_str in ipairs(default_maps) do
-    pcall(keymap.del, { "n", "x" }, map_str)
+  for _, lhs in ipairs({ "gra", "gri", "grn", "grr", "grt", "grx" }) do
+    pcall(vim.keymap.del, { "n", "x" }, lhs)
   end
 
-  nvim_create_autocmd("LspAttach", {
-    group = nvim_create_augroup("FastLspAttach", { clear = true }),
-    callback = on_lsp_attach,
+  local configured = false
+  vim.api.nvim_create_autocmd("LspAttach", {
+    group = vim.api.nvim_create_augroup("LspAttachKeymaps", { clear = true }),
+    callback = function(ev)
+      if not configured then
+        configured = true
+        configure_diagnostics()
+      end
+      on_attach(ev)
+    end,
   })
 end
 

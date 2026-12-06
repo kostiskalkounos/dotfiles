@@ -1,8 +1,16 @@
 return {
   { "JavaHello/spring-boot.nvim", opts = {} },
-  { "hedyhli/outline.nvim", cmd = { "Outline", "OutlineOpen" }, opts = {} },
+  {
+    "hedyhli/outline.nvim",
+    cmd = { "Outline", "OutlineOpen" },
+    opts = {},
+  },
   { "j-hui/fidget.nvim", event = "LspAttach", opts = {} },
-  { "lewis6991/gitsigns.nvim", event = "VeryLazy", opts = {} },
+  {
+    "lewis6991/gitsigns.nvim",
+    event = "VeryLazy",
+    opts = {},
+  },
   { "mfussenegger/nvim-jdtls" },
   { "towolf/vim-helm", lazy = false },
   {
@@ -66,8 +74,6 @@ return {
       "saghen/blink.cmp",
     },
     config = function()
-      require("config.handlers").setup()
-
       local servers = {
         "bashls",
         "biome",
@@ -97,7 +103,7 @@ return {
             Lua = {
               diagnostics = {
                 disable = { "missing-fields" },
-                globals = { "hs", "jit", "require", "vim" },
+                globals = { "hs" },
               },
               telemetry = { enable = false },
               workspace = { checkThirdParty = false },
